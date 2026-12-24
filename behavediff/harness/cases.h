@@ -19,8 +19,8 @@ static int run_case(int (*test)(void), unsigned long id, unsigned mask) {
     used_count = 0;
     skip_mask = mask;
     step(0);
-    callback_answer = rnd() % 4 != 0;
-    text_len = cost = 0; text[0] = sig[0] = 0;
+    callback_answer = rnd() % 2;
+    text_len = cost = sink_len[0] = sink_len[1] = 0; text[0] = sig[0] = 0;
     failed_before = c_failed = port_failed = 0;
     /* The old library may return a pointer that cannot be read; comparing results then faults here. */
     if (sigsetjmp(case_escape, 1)) return INVALID;

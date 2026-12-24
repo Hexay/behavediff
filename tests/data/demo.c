@@ -48,6 +48,37 @@ void demo_two_sizes(const char *source, char *dest, int isize, int maxOutputSize
     for (int i = 0; i < isize && i < maxOutputSize; i++) dest[i] = source[i];
 }
 
+/* The new version drops words of one letter and forgets to say it is done. */
+int demo_split(const char *text, size_t text_size, const demo_events *events, void *user) {
+    for (size_t at = 0, end; at < text_size; at = end + 1) {
+        for (end = at; end < text_size && text[end] != ' '; end++) {}
+        if (end - at > is_new && events->word && events->word(text + at, end - at, user)) return 1;
+    }
+    if (!is_new && events->done) events->done(user);
+    return 0;
+}
+
+demo_pair demo_make_pair(unsigned long value) { return (demo_pair){value, is_new && value > 100 ? 1 : 0}; }
+
+unsigned long demo_pair_low(demo_pair pair) { return pair.low; }
+
+void demo_write_digest(demo_digest *digest, unsigned long value) {
+    for (int i = 0; i < 8; i++) digest->digest[is_new ? i : 7 - i] = value >> 8 * i;
+}
+
+double demo_sum(const double *numbers, int count) {
+    double sum = 0;
+    for (int i = 0; i < count - (is_new && count > 50); i++) sum += numbers[i];
+    return sum;
+}
+
+unsigned char *demo_upper(const unsigned char *text) {
+    unsigned char *copy = text ? (unsigned char *)strdup((const char *)text) : NULL;
+    for (unsigned char *c = copy; c && *c; c++)
+        if (*c >= 'a' && *c <= (is_new ? 'y' : 'z')) *c -= 32;
+    return copy;
+}
+
 void demo_parser_init(demo_parser *parser) { memset(parser, 0, sizeof *parser); }
 
 /* The new version loses its place after an empty chunk. */

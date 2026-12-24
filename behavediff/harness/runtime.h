@@ -61,6 +61,12 @@ static void note_bytes(const char *name, const void *data, size_t n) {
     for (size_t i = 0; i < n && i < 40; i++) note("%02x", p[i]);
 }
 
+#define note_reals(name, values, n) do { \
+    note(" %s={", name); \
+    for (size_t j = 0; j < (n) && j < 12; j++) note("%s%g", j ? ", " : "", (double)(values)[j]); \
+    note((n) > 12 ? ", ... %zu in all}" : "}", (size_t)(n)); \
+} while (0)
+
 /* Names the first difference in a case; later ones usually follow from it. */
 static void differ(const char *what) {
     if (!sig[0]) snprintf(sig, sizeof sig, "%s", what);

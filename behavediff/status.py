@@ -3,7 +3,7 @@
 import re
 
 from .header import Function, Header
-from .roles import INTEGER, pointee
+from .patterns import INTEGER, pointee
 
 
 ANSWERS = re.compile(r"Is[A-Z]|Has[A-Z]|_is_|_has_")

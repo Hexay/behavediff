@@ -3,16 +3,17 @@
 Each generated `x_NAME` returns SAME, DIFF or INVALID.
 """
 
-from . import callbacks
+from . import callbacks, structs
 from .header import Function, Header
-from .roles import INTEGER, LENGTH_NAME, REAL, STRING, Role, pointee, related, returns_bytes
+from .patterns import INTEGER, LENGTH_NAME, REAL, pointee, related
+from .roles import Role, returns_bytes, returns_text
 from .status import Status
 
 BUFFERS = ("array", "buf", "cstr", "bigbuf", "cursor", "ptrptr")
 BIG = 8192
 
 
-def _random_value(header: Header, ctype: str, canonical: str) -> str:
+def random_value(header: Header, ctype: str, canonical: str) -> str:
     values = header.enums.get(canonical.replace("const ", "").removeprefix("enum ")) if "enum " in canonical else None
     if values:
         listed = ", ".join(map(str, values.values()))
@@ -25,7 +26,7 @@ def _setup(header: Header, i: int, role: Role) -> list[str]:
     p = role.param
     ctype = p.spelled.replace("const ", "")
     if role.kind == "int":
-        return [f"{ctype} a{i} = {_random_value(header, ctype, p.canonical)}; "
+        return [f"{ctype} a{i} = {random_value(header, ctype, p.canonical)}; "
                 f"cost += (uint64_t)a{i} > 4096 ? 4096 : (size_t)a{i};",
                 f'note(" {p.name}=%lld", (long long)a{i});']
     if role.kind == "real":
@@ -34,8 +35,13 @@ def _setup(header: Header, i: int, role: Role) -> list[str]:
         return [f"size_t n{i} = fill({i}, rnd_len()); cost += n{i} * 16;",
                 f'note_bytes("{p.name}", master[{i}], n{i});']
     if role.kind == "array":
-        return [f"size_t n{i} = rnd() % 200, w{i} = sizeof(*({p.spelled})0); fill_random({i}, n{i} * w{i}); cost += n{i} * 16;",
-                f'note_bytes("{p.name}", master[{i}], n{i} * w{i});']
+        element = p.canonical.removeprefix("const ").rstrip(" *")
+        values = (f"for (size_t j = 0; j < n{i}; j++) (({element} *)master[{i}])[j] = rnd_real();"
+                  if REAL.match(element) else f"fill_random({i}, n{i} * w{i});")
+        shown = (f'note_reals("{p.name}", ({element} *)master[{i}], n{i});' if REAL.match(element)
+                 else f'note_bytes("{p.name}", master[{i}], n{i} * w{i});')
+        return [f"size_t n{i} = rnd() % (rnd() % 2 ? 4 : 200), w{i} = sizeof({element}); {values} cost += n{i} * 16;",
+                shown]
     if role.kind == "callback":
         return [f'int on{i} = rnd() % 8 != 0; note(on{i} ? " (recorder)" : " (NULL)");']
     if role.kind == "bigbuf":
@@ -45,13 +51,15 @@ def _setup(header: Header, i: int, role: Role) -> list[str]:
                 f'if (null{i}) note(" {p.name}=NULL"); else note_bytes("{p.name}", master[{i}], n{i});']
     if role.kind in ("intptr", "outlen"):
         base = f"__typeof__(*({p.spelled})0)"
-        value = f"({base})n{role.of}" if role.kind == "outlen" else _random_value(
+        value = f"({base})n{role.of}" if role.kind == "outlen" else random_value(
             header, base, p.canonical.replace("*", "").strip())
         return [f"static {base} v{i}[2]; v{i}[0] = v{i}[1] = {value};",
                 f'note(" *{p.name}=%lld", (long long)v{i}[0]);']
     if role.kind == "outptr":
         return [f"static __typeof__(*({p.spelled})0) q{i}[2]; q{i}[0] = q{i}[1] = 0;"]
-    if role.kind == "struct":
+    if role.kind == "table":
+        return [f'static TYPE_{role.struct} s{i}[2]; note(" {p.name}={{"); random_{role.struct}(&s{i}[0]); s{i}[1] = s{i}[0]; note(" }}");']
+    if role.kind in ("struct", "value"):
         return [f"static TYPE_{role.struct} s{i}[2]; random_{role.struct}(&s{i}[0]); s{i}[1] = s{i}[0];",
                 f'note_bytes("*{p.name}", &s{i}[0], sizeof s{i}[0]);']
     return []
@@ -67,6 +75,7 @@ def _argument(fn: Function, i: int, role: Role) -> str:
     fixed = {"obj": f"h_{role.struct}[side]", "null": "0", "reader": "(void *)cb_read",
              "writer": "(void *)cb_write", "version": "f_version[side]()", "cursor": f"&d{i}[side]",
              "objsize": f"sizeof(TYPE_{role.struct})", "outptr": f"&q{i}[side]", "struct": f"&s{i}[side]",
+             "table": f"&s{i}[side]", "value": f"s{i}[side]",
              "helper": f"k{i}[side]", "peer": f"k{i}[side]", "ptrptr": f"(void *)&p{i}[side]"}
     return fixed.get(role.kind) or (f"b{i}[side]" if role.kind in BUFFERS else f"&v{i}[side]")
 
@@ -132,13 +141,13 @@ def _compare(header: Header, fn: Function, roles: list[Role], i: int) -> list[st
         lines.append(f'if (!q{i}[0] != !q{i}[1]) {{ differ("{fn.name} sets *{name}"); '
                      f'note(" old=%s new=%s", q{i}[0] ? "set" : "NULL", q{i}[1] ? "set" : "NULL"); }}')
     elif role.kind == "struct":
-        differs = " || ".join(f"s{i}[0].{f} != s{i}[1].{f}" for f, _ in header.structs[role.struct])
+        differs = structs.differs(header, role.struct, f"s{i}[0]", f"s{i}[1]")
         lines.append(f'if ({differs}) {{ differ("{fn.name} writes *{name}"); '
                      f'note_bytes("old", &s{i}[0], sizeof s{i}[0]); note_bytes("new", &s{i}[1], sizeof s{i}[1]); }}')
     return lines
 
 
-def _compare_return(fn: Function, roles: list[Role]) -> list[str]:
+def _compare_return(header: Header, fn: Function, roles: list[Role]) -> list[str]:
     sig = f'differ("{fn.name} returns");'
     if fn.ret_canonical == "void":
         return []
@@ -146,8 +155,11 @@ def _compare_return(fn: Function, roles: list[Role]) -> list[str]:
         return [f'if (ret[0] != ret[1]) {{ {sig} note(" old=%lld new=%lld", (long long)ret[0], (long long)ret[1]); }}']
     if REAL.match(fn.ret_canonical):
         return [f'if (ret[0] != ret[1] && (ret[0] == ret[0] || ret[1] == ret[1])) {{ {sig} note(" old=%.17g new=%.17g", (double)ret[0], (double)ret[1]); }}']
-    if STRING.match(fn.ret_canonical) or fn.ret_canonical == "char *":
-        return [f"if (!ret[0] != !ret[1] || (ret[0] && strcmp(ret[0], ret[1]))) {{ {sig} "
+    if value := structs.plain_value(header, fn.ret_canonical):
+        return [f"if ({structs.differs(header, value, 'ret[0]', 'ret[1]')}) {{ {sig} "
+                'note_bytes("old", &ret[0], sizeof ret[0]); note_bytes("new", &ret[1], sizeof ret[1]); }']
+    if returns_text(fn):
+        return [f"if (!ret[0] != !ret[1] || (ret[0] && strcmp((char *)ret[0], (char *)ret[1]))) {{ {sig} "
                 'note(" old=%s new=%s", ret[0] ? ret[0] : "NULL", ret[1] ? ret[1] : "NULL"); }']
     lines = []
     if returns_bytes(fn):
@@ -209,19 +221,13 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
         body.append(f"c_failed = {status.failed(fn, 'ret[0]')}; port_failed = {status.failed(fn, 'ret[1]')};")
     if creates and pointee(fn.ret_canonical) == obj:
         body.append(f"h_{obj}[0] = ret[0]; h_{obj}[1] = ret[1];")
-    body += _compare_return(fn, roles)
+    body += _compare_return(header, fn, roles)
     for i in range(len(roles)):
         body += _compare(header, fn, roles, i)
     body += [f"if (!sig[0]) remember(b{i}[0], {_written(header, fn, roles, i)});" for i in buffers
              if not roles[i].param.canonical.startswith("const")]
     body += [f"for (side = 0; side < 2; side++) CALL(f_{free}[side](k{i}[side]));" for i, _, free in borrowed if free]
+    if not obj and any(r.kind == "table" for r in roles):
+        body.append(f'compare_events("{fn.name}");')
     body.append("return sig[0] ? DIFF : SAME;")
     return "\n".join([f"static int x_{fn.name}(void) {{", *("    " + line for line in body), "}"])
-
-
-def random_struct(header: Header, name: str) -> str:
-    fields = "\n".join(
-        f"    s->{field} = {'rnd() & 1' if header.canonical(t) in ('_Bool', 'bool') else _random_value(header, t, header.canonical(t))};"
-        for field, t in header.structs[name]
-    )
-    return f"static void random_{name}(TYPE_{name} *s) {{\n    memset(s, 0, sizeof *s);\n{fields}\n}}"

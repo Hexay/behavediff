@@ -66,6 +66,15 @@ def test_finds_a_bug_in_an_object_the_caller_allocates(report):
     assert "demo_parser_feed leaves field state" in section(report.stdout, "Different result")
 
 
+def test_finds_changed_events_from_a_struct_of_callbacks(report):
+    assert "demo_split sends different events" in section(report.stdout, "Different result")
+
+
+@pytest.mark.parametrize("change", ["demo_make_pair returns", "demo_write_digest writes *digest", "demo_sum returns", "demo_upper returns"])
+def test_finds_changes_in_structs_arrays_and_strings(report, change):
+    assert change in section(report.stdout, "Different result")
+
+
 def test_a_missing_object_is_called_unclear(report):
     title = "Differs, but the header does not say enough to make the call properly, so this may be the test's fault"
     assert "demo_counter_create_with" in section(report.stdout, title)
@@ -83,7 +92,7 @@ def test_reports_removed_functions_and_version_text(report):
 
 
 def test_does_not_blame_unchanged_functions(report):
-    for name in ("demo_same", "demo_overflow", "demo_two_sizes"):
+    for name in ("demo_same", "demo_overflow", "demo_two_sizes", "demo_pair_low"):
         assert f"{name} " not in report.stdout.split("Different result")[1]
 
 
@@ -112,6 +121,6 @@ def test_a_library_that_cannot_load_is_an_error(tmp_path):
 
 def test_ignore_list(tmp_path):
     ignore = tmp_path / "ignore.txt"
-    ignore.write_text("# expected\ndemo_changed_result\ndemo_crash\ndemo_counter\ndemo_parser\n")
+    ignore.write_text("# expected\ndemo_changed_result\ndemo_crash\ndemo_counter\ndemo_parser\ndemo_split\ndemo_make_pair\ndemo_write_digest\ndemo_sum\ndemo_upper\n")
     result = compare(tmp_path, build(tmp_path, "old"), build(tmp_path, "new", "-DNEW"), "--ignore", str(ignore))
     assert result.returncode == 0, result.stdout + result.stderr

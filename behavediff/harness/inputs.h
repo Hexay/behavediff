@@ -97,9 +97,11 @@ static void choose_recipe(uint64_t key) {
 }
 
 static void fill_random(int slot, size_t n) {
-    unsigned style = rnd() % 3;
+    static const char marks[] = "*_`~#>-+=|!&;:,./\\\"'()[]{}<>%@^$?0123456789 \n\n";
+    unsigned style = rnd() % 4;
     for (size_t i = 0; i < n; i++)
-        master[slot][i] = style == 0 ? rnd() : style == 1 ? "ab\n\t \r"[rnd() % 6] : (i ? master[slot][i - 1] : rnd());
+        master[slot][i] = style == 0 ? rnd() : style == 1 ? "ab\n\t \r"[rnd() % 6]
+            : style == 2 ? (rnd() % 2 ? marks[rnd() % (sizeof marks - 1)] : 'a' + rnd() % 26) : (i ? master[slot][i - 1] : rnd());
 }
 
 /* Applies one small edit and returns the new length. */

@@ -4,7 +4,8 @@ import re
 from dataclasses import dataclass
 
 from .header import Function, Header
-from .roles import INTEGER, Role, Unsupported, classify, pointee
+from .patterns import INTEGER, pointee
+from .roles import Role, Unsupported, classify
 
 STREAM_FIELDS = {"next_in", "avail_in", "next_out", "avail_out"}
 ENDS = re.compile(r"Close|[Dd]estroy|[Dd]elete|End$|Free$|_free[A-Z_]|^free")

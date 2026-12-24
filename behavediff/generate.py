@@ -4,9 +4,10 @@ import pathlib
 import re
 import subprocess
 
-from . import callbacks, emit, objects, roundtrip
+from . import callbacks, emit, objects, roundtrip, structs
 from . import header as hdr
-from .roles import STRING, Unsupported, classify, is_guess
+from .patterns import STRING
+from .roles import Unsupported, classify, is_guess
 from .status import Status
 
 
@@ -42,7 +43,8 @@ def generate(paths: list[str], header: hdr.Header, names: list[str]) -> tuple[st
     version = next((n for n in names if n.lower().endswith("version") and not header.functions[n].params
                     and STRING.match(header.functions[n].ret_canonical)), None)
     roles = [r for rs, _ in members.values() for r in rs]
-    structs = {r.struct for r in roles if r.kind in ("struct", "cursor", "helper")}
+    of_kind = {k: {r.struct for r in roles if r.kind == k} for k in ("struct", "value", "table", "cursor", "helper")}
+    plain = of_kind["struct"] | of_kind["value"]
     pointers = [f"static __typeof__({n}) *f_{n}[2];" for n in members]
     loads = [f'f_{n}[s] = dlsym(lib[s], "{n}");' for n in members]
     if version:
@@ -53,12 +55,13 @@ def generate(paths: list[str], header: hdr.Header, names: list[str]) -> tuple[st
     source = "\n\n".join([
         f"static const long long constants[] = {{{', '.join(header_constants(text))}}};",
         f"static const int writes_through_callback = {int(any(r.kind == 'writer' for r in roles))};",
-        f"static const int records_events = {int(any(r.kind == 'callback' for r in roles))};",
+        f"static const int records_events = {int(any(r.kind in ('callback', 'table') for r in roles))};",
         '#include "runtime.h"', *(f'#include "{p}"' for p in paths),
         "static const char *(*f_version[2])(void);", "\n".join(pointers),
-        objects.declarations(header, families, structs),
+        objects.declarations(header, families, set().union(*of_kind.values())),
         *callbacks.recorders(members, header.functions),
-        *(emit.random_struct(header, s) for s in sorted({r.struct for r in roles if r.kind == "struct"})),
+        *(structs.random_plain(header, s, emit.random_value) for s in sorted(plain)),
+        *(structs.table(header, s) for s in sorted(of_kind["table"])),
         *(emit.call(header, status, header.functions[n], rs, helpers, obj, n in makers) for n, (rs, obj) in members.items()),
         objects.peer_makers(header, families),
         *(objects.test_family(header, f) for f in families),

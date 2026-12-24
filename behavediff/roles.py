@@ -3,21 +3,11 @@
 import re
 from dataclasses import dataclass
 
+from . import structs
 from .header import Function, Header, Param
+from .patterns import (BYTE_POINTER, CALLBACK, FUNCTION_POINTER, INT_POINTER, INTEGER, LENGTH_NAME, NUMBERS, OUT_POINTER,
+                       REAL, STRING, pointee, related)
 
-INTEGER = re.compile(
-    r"^(const )?(_Bool|bool|(signed |unsigned )?(char|short|int|long|long long)|unsigned|enum \w+)( int)?$"
-)
-BYTE_POINTER = re.compile(r"^(const )?(void|char|unsigned char|signed char) ?(\*|\[\])$")
-REAL = re.compile(r"^(const )?(float|double)$")
-INT_POINTER = re.compile(r"^(unsigned |signed )?(short|int|long|long long|enum \w+)( int)? ?\*$")
-OUT_POINTER = re.compile(r"^(const )?(unsigned char|char|void) ?\*\*$")
-STRUCT_POINTER = re.compile(r"^(const )?(?:struct|union) (\w+) ?\*$")
-CALLBACK = re.compile(r"^int \(\*\)\((.*)\)$")
-FUNCTION_POINTER = re.compile(r"\(\*\)\(")
-STRING = re.compile(r"^const char ?\*$")
-LENGTH_NAME = re.compile(r"len|size|count|avail|bytes|capacity|^n$", re.I)
-GENERIC_WORDS = {"size", "len", "length", "count", "avail", "available", "bytes", "buffer", "buf", "next", "capacity"}
 TOUCHES_FILES = re.compile(r"file_?name|path|handle(?!r)|^fd$", re.I)
 
 OPENS_FILES = re.compile(r"[Oo]pen|[Ff]ile")
@@ -29,18 +19,13 @@ class Unsupported(Exception):
 
 @dataclass
 class Role:
-    """kind: int, real, len, cstr, buf, bigbuf, cursor, ptrptr, outlen, intptr, array, struct, obj, peer, helper, callback, null, outptr, reader, writer,
-    version or objsize. `of` links a length to its buffer."""
+    """kind: int, real, len, cstr, buf, bigbuf, cursor, ptrptr, outlen, intptr, array, struct, value, table, obj, peer, helper, callback, null,
+    outptr, reader, writer, version or objsize. `of` links a length to its buffer."""
 
     kind: str
     param: Param
     of: int | None = None
     struct: str | None = None
-
-
-def is_plain_struct(header: Header, name: str) -> bool:
-    fields = header.structs.get(name)
-    return bool(fields) and all(INTEGER.match(header.canonical(t)) for _, t in fields)
 
 
 def is_cursor(header: Header, name: str) -> bool:
@@ -49,20 +34,16 @@ def is_cursor(header: Header, name: str) -> bool:
     return len(types) == 3 and bool(BYTE_POINTER.match(types[0])) and all(map(INTEGER.match, types[1:]))
 
 
-def pointee(p_canonical: str) -> str | None:
-    m = STRUCT_POINTER.match(p_canonical)
-    return m[2] if m else None
-
-
-def related(a: str, b: str) -> bool:
-    words = [{w.lower() for w in re.findall(r"[A-Z]?[a-z0-9]+|[A-Z]+", n)} - GENERIC_WORDS for n in (a, b)]
-    return bool(words[0] & words[1])
-
-
 def returns_bytes(fn: Function) -> bool:
     """A byte pointer returned together with its length through one `size *` parameter."""
     lengths = [p for p in fn.params if INT_POINTER.match(p.canonical) and LENGTH_NAME.search(p.name)]
     return bool(BYTE_POINTER.match(fn.ret_canonical)) and not STRING.match(fn.ret_canonical) and len(lengths) == 1
+
+
+def returns_text(fn: Function) -> bool:
+    """`char *`, or `unsigned char *` made from one `const unsigned char *`: with no length anywhere, both must be strings."""
+    return fn.ret_canonical == "char *" or bool(STRING.match(fn.ret_canonical)) or (
+        fn.ret_canonical == "unsigned char *" and [p.canonical for p in fn.params] == ["const unsigned char *"])
 
 
 def _is_int(p: Param) -> bool:
@@ -89,10 +70,11 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
         raise Unsupported("frees a raw pointer")
     ret = fn.ret_canonical
     makes_obj = obj and pointee(ret) == obj
-    if not (makes_obj or ret == "void" or INTEGER.match(ret) or REAL.match(ret) or ret == "char *" or STRING.match(ret) or returns_bytes(fn)):
+    if not (makes_obj or ret == "void" or INTEGER.match(ret) or REAL.match(ret) or returns_text(fn) or returns_bytes(fn)
+            or structs.plain_value(header, ret)):
         raise Unsupported(f"returns {fn.ret}")
     roles: list[Role | None] = [None] * len(fn.params)
-    has_callback = any(FUNCTION_POINTER.search(p.canonical) for p in fn.params)
+    has_callback = any(FUNCTION_POINTER.search(p.canonical) or structs.is_table(header, pointee(p.canonical)) for p in fn.params)
     for i, p in enumerate(fn.params):
         if TOUCHES_FILES.search(p.name) and pointee(p.canonical) is None:
             raise Unsupported(f"{p.name}: opens files")
@@ -107,9 +89,11 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
                 roles[i] = Role("null", p)
             else:
                 _pair_length(fn, roles, i)
+                if returns_text(fn) and p.canonical == "const unsigned char *" and roles[i].kind == "bigbuf":
+                    roles[i].kind = "cstr"
         elif OUT_POINTER.match(p.canonical):
             _pair_remaining(fn, roles, i)
-        elif INT_POINTER.match(p.canonical) and roles[i] is None:
+        elif NUMBERS.match(p.canonical) and roles[i] is None:
             _pair_count(fn, roles, i)
     _pair_in_order(fn, roles)
     seen_obj = False
@@ -219,8 +203,12 @@ def _single(header: Header, p: Param, obj: str | None, helpers: dict) -> Role:
     if OUT_POINTER.match(p.canonical):
         return Role("outptr", p)
     struct = pointee(p.canonical)
-    if struct and is_plain_struct(header, struct):
+    if struct and structs.is_plain(header, struct):
         return Role("struct", p, struct=struct)
+    if struct and structs.is_table(header, struct) and (p.canonical.startswith("const") or struct not in helpers):
+        return Role("table", p, struct=struct)
+    if value := structs.plain_value(header, p.canonical):
+        return Role("value", p, struct=value)
     if struct and is_cursor(header, struct):
         return Role("cursor", p, struct=struct)
     if struct and obj:

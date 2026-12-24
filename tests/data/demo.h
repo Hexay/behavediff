@@ -12,11 +12,22 @@ int demo_removed(void);
 const char *demo_version(void);
 void demo_two_sizes(const char *source, char *dest, int isize, int maxOutputSize);
 
+typedef struct demo_events { unsigned flags; int (*word)(const char *text, unsigned size, void *user); void (*done)(void *user); } demo_events;
+int demo_split(const char *text, size_t text_size, const demo_events *events, void *user);
+
+typedef struct { unsigned long low, high; } demo_pair;
+typedef struct { unsigned char digest[8]; } demo_digest;
+demo_pair demo_make_pair(unsigned long value);
+unsigned long demo_pair_low(demo_pair pair);
+void demo_write_digest(demo_digest *digest, unsigned long value);
+double demo_sum(const double *numbers, int count);
+unsigned char *demo_upper(const unsigned char *text);
+
 typedef struct demo_parser { int state; void (*on_data)(int); } demo_parser;
 void demo_parser_init(demo_parser *parser);
 int demo_parser_feed(demo_parser *parser, const char *data, size_t data_size);
 
-struct demo_options { size_t size; void (*log)(int); };
+struct demo_options { size_t size; void *(*allocate)(size_t); };
 demo_counter *demo_counter_create_with(int start, const struct demo_options *options);
 demo_counter *demo_counter_create(void);
 demo_counter *demo_counter_create_from(int start);
