@@ -38,7 +38,7 @@ before it lets optimised gcc and clang builds delete the check. Upstream's curre
 A difference is not always a bug. md4c's change is a fix listed in its changelog. zlib's header says that length must not be negative, and utf8proc moved from
 Unicode 15 to 16. The point is to learn about the change before your users do.
 
-It also led us to a memory leak in zlib 1.3.1 and earlier. If a program opens a `.gz` file for writing, seeks forward
+It also led us to a bug in zlib 1.2.11 and 1.3.1 that can expose private data. If a program opens a `.gz` file for writing, seeks forward
 and closes it, the gap is filled with old heap contents where there should be zeros. behavediff had set the case aside
 because the old library's answer changed from run to run, and a small C program then showed why. zlib had already fixed
 it in 1.4. Use `--all` to see such cases.
