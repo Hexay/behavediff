@@ -60,6 +60,7 @@ def generate(paths: list[str], header: hdr.Header, names: list[str]) -> tuple[st
         '#include "runtime.h"', *(f'#include "{p}"' for p in paths),
         "static const char *(*f_version[2])(void);", "\n".join(pointers),
         objects.declarations(header, families, set().union(*of_kind.values())),
+        objects.lent_storage(header, families)[0],
         *callbacks.recorders(members, header.functions),
         *(structs.random_plain(header, s, emit.random_value) for s in sorted(plain)),
         *(structs.table(header, s) for s in sorted(of_kind["table"])),
@@ -67,13 +68,14 @@ def generate(paths: list[str], header: hdr.Header, names: list[str]) -> tuple[st
         objects.peer_makers(header, families),
         *(objects.test_family(header, f) for f in families),
         *(roundtrip.test_pair(header, status, members, *pair) for pair in pairs),
-        _main("\n        ".join(loads), list(tests)),
+        _main("\n        ".join(loads), tests),
     ])
     return source, tests, refused, {n for n, (rs, _) in members.items() if is_guess(rs)}
 
 
-def _main(loads: str, tests: list[str]) -> str:
-    table = ", ".join(f'{{"{t}", {t}}}' for t in tests)
+def _main(loads: str, tests: dict[str, list[str]]) -> str:
+    # An object with many functions needs more time than a single function does.
+    table = ", ".join(f'{{"{t}", {t}, {min(5, max(1, len(used) / 10))}}}' for t, used in tests.items())
     return f"""
 /* C_LIB PORT_LIB SEED INPUT_PREFIX run|explore SECONDS POOL_OUT TEST... | ... replay TEST CASE MASK */
 int main(int argc, char **argv) {{
@@ -88,7 +90,7 @@ int main(int argc, char **argv) {{
     for (int i = replay ? 6 : 8; i < (replay ? 7 : argc); i++)
         for (size_t t = 0; t < sizeof tests / sizeof *tests; t++)
             if (!strcmp(argv[i], tests[t].name)) {{
-                if (!replay) {{ isolated(argv[i], tests[t].run, atof(argv[6]), argv[4], exploring); continue; }}
+                if (!replay) {{ isolated(argv[i], tests[t].run, atof(argv[6]) * (exploring ? 1 : tests[t].share), argv[4], exploring); continue; }}
                 load_inputs(argv[4], argv[i]);
                 start_ticking();
                 int result = run_case(tests[t].run, strtoul(argv[7], 0, 10), strtoul(argv[8], 0, 10));

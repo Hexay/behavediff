@@ -26,6 +26,7 @@ Each of these was confirmed by calling both versions directly, without behavedif
 | Upgrade | Call | Old | New |
 | --- | --- | --- | --- |
 | xxHash 0.8.0 → 0.8.3 | `XXH3_64bits_reset_withSecret` with a secret that is too short | rejected | accepted |
+| libtiff 4.5.0 → 4.7.2 | `TIFFCurrentTile` on a newly opened file | `0` | `4294967295`, no tile yet |
 | md4c 0.4.6 → 0.5.2 | parsing the one-character document `-` | a paragraph | an empty list |
 | lz4 1.9.2 → 1.10.0 | `LZ4_decompress_safe_partial` on the single byte `4a` | error `-2` | `0`, not an error |
 | cJSON 1.7.15 → 1.7.18 | printing the number `-0.0` | `-0` | `0` |
@@ -45,9 +46,12 @@ it in 1.4. Use `--all` to see such cases.
 
 ## Does it cry wolf?
 
-We built one version of each of nine libraries (the six above, http-parser, jansson and libdeflate) with two
-compilers, clang and gcc, and compared the builds. Two false alarms turned up in early runs and led to fixes. The
-latest run, about 220 million cases with a new random seed, had none.
+We built one version of each of ten libraries (the seven above, http-parser, jansson and libdeflate) with two
+compilers, clang and gcc, and compared the builds. Early runs turned up a few false alarms, which led to fixes. The
+latest runs, about 320 million cases with new random seeds, had none.
+
+One earlier libtiff run did report a crash in only one of the two builds. That came from libtiff 4.5.0 itself: after a
+malformed EXIF directory it reads more arguments than it was passed, so the result depends on the compiler.
 
 That measures noise from compilers and memory. In a real upgrade it can still report a call that no sensible
 program makes, such as the negative length above.
@@ -120,8 +124,9 @@ any file on the machine.
   appear in one run and not in the next.
 - It skips functions it doesn't understand and lists them in the report. Typical ones use variable
   arguments or return a raw pointer. In the upgrades above it tested all 42 xxHash
-  functions, 40 of 41 in lz4, 75 of 78 in cJSON, 26 of 29 in utf8proc and 74 of 79 in zlib.
-- It does badly on libraries built around large structures. An early version could test only 19 of libtiff's 187 functions.
+  functions, 40 of 41 in lz4, 75 of 78 in cJSON, 26 of 29 in utf8proc and 73 of 79 in zlib.
+- It tested 135 of libtiff's 184 functions, but could not set image fields there, because those functions take variable
+  arguments. Give it `--samples` for libraries that read complex files.
 - If the old library crashed on an input and the new one doesn't, you won't hear about it.
 - It loads and runs the libraries you give it. The sandbox limits the damage but isn't a defence against hostile
   code.

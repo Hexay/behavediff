@@ -16,6 +16,7 @@ static size_t pool_count, pool_limit;
 static FILE *pool_out;
 
 static struct recipe corpus[CORPUS_MAX], recipe;
+static unsigned current_step;
 static size_t corpus_count;
 
 /* Strings made up during the current case, so they can join the pool if the case proves useful. */
@@ -68,6 +69,7 @@ static void start_rng(uint64_t seed) {
 
 /* Every step draws from its own stream, so leaving one out does not change the others. */
 static void step(unsigned n) {
+    current_step = n;
     start_rng(recipe.step[n].seed);
     pool_limit = recipe.step[n].pool_limit;
 }

@@ -3,8 +3,9 @@
 #define KEEP 32
 #define MAX_UPDATES 40
 #define MAX_HANGS 40
+#define WRECKED 98
 
-struct op { const char *name; int (*run)(void); };
+struct op { const char *name; int (*run)(void); double share; };
 
 struct finding { char sig[160], text[6000]; double rank; unsigned long id, hits; unsigned mask, updates; int before, c_failed, port_failed; };
 
@@ -24,14 +25,14 @@ static int run_case(int (*test)(void), unsigned long id, unsigned mask) {
     text_len = cost = sink_len[0] = sink_len[1] = 0; text[0] = sig[0] = 0;
     failed_before = c_failed = port_failed = 0;
     /* The old library may return a pointer that cannot be read; comparing results then faults here. */
-    if (sigsetjmp(case_escape, 1)) return INVALID;
+    if (sigsetjmp(case_escape, 0)) return INVALID;
     return test();
 }
 
 /* Lower is clearer: no failed calls first, then small inputs. */
 static double rank(void) { return failed_before * 1e9 + (c_failed && port_failed) * 1e8 + cost; }
 
-static void keep(int (*test)(void), unsigned long id) {
+static void keep(int (*test)(void), unsigned long id, unsigned mask) {
     int slot = 0;
     while (slot < KEEP && kept[slot].hits && strcmp(kept[slot].sig, sig)) slot++;
     if (slot == KEEP) return;
@@ -41,7 +42,6 @@ static void keep(int (*test)(void), unsigned long id) {
     strcpy(wanted, sig);
     strcpy(kept[slot].sig, sig);
     kept[slot].updates++;
-    unsigned mask = 0;
     for (int i = 0; i < MAX_STEPS && caught != SIGALRM; i++) {
         double was = r;
         if (run_case(test, id, mask | 1u << i) == DIFF && !strcmp(sig, wanted) && rank() <= was) { mask |= 1u << i; r = rank(); }
@@ -75,13 +75,29 @@ static void explore(const char *prefix, const char *name, int (*test)(void), dou
     printf("E\t%s\t%lu\t%zu\t%zu\n", name, id, corpus_count, reached);
 }
 
+/* One call the old library cannot take would waste a whole sequence, so such calls are left out. */
+static int run_without_crashes(int (*test)(void), unsigned long id, unsigned *mask) {
+    int result = run_case(test, id, *mask = 0);
+    for (int tries = 0; tries < MAX_STEPS && result == INVALID && caught != SIGALRM; tries++) {
+        if (current_step < 1 || current_step > MAX_STEPS) break;
+        *mask |= 1u << (current_step - 1);
+        result = run_case(test, id, *mask);
+    }
+    return result;
+}
+
+/* A bad call can damage the process so that every later case fails; a new process then carries on. */
 static void run_until(int (*test)(void), double end) {
+    unsigned failures = 0;
     while (now() < end && hangs < MAX_HANGS) {
         for (int i = 0; i < 64 && hangs < MAX_HANGS; i++) {
             unsigned long id = progress->id++;
-            int result = run_case(test, id, 0);
+            unsigned mask;
+            int result = run_without_crashes(test, id, &mask);
             progress->tally[result]++;
-            if (result == DIFF) keep(test, id);
+            failures = result == INVALID ? failures + 1 : 0;
+            if (failures == 100) { if (pool_out) fflush(pool_out); _exit(WRECKED); }
+            if (result == DIFF) keep(test, id, mask);
         }
         struct rusage use;
         getrusage(RUSAGE_SELF, &use);
@@ -117,7 +133,9 @@ static void isolated(const char *name, int (*test)(void), double seconds, const 
     progress = mmap(0, sizeof *progress, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     double end = now() + seconds;
     int deaths = 0, status;
-    while ((status = in_child(name, test, seconds, end, prefix, exploring)) && !exploring && ++deaths < 50 && now() < end) {}
+    while ((status = in_child(name, test, seconds, end, prefix, exploring)) && !exploring && now() < end) {
+        if (!(WIFEXITED(status) && WEXITSTATUS(status) == WRECKED) && ++deaths == 50) break;
+    }
     if (exploring && status) printf("X\t%s\t%d\n", name, status);
     if (exploring) return;
     printf("T\t%s\t%lu\t%lu\t%lu\t%d\n", name, progress->id, progress->tally[INVALID], progress->tally[DIFF], deaths);

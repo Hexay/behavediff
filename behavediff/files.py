@@ -8,7 +8,7 @@ from .patterns import LENGTH_NAME, STRING, pointee
 KINDS = ("path", "mode", "file", "fd")
 OPENS = re.compile(r"[Oo]pen|[Ff]ile")
 PATH_NAME = re.compile(r"file_?name|path", re.I)
-TAKES_FD = re.compile(r"[a-z_](fd|Fd|FD|dopen|fdopen|FdOpen)$")
+TAKES_FD = re.compile(r"[A-Za-z_](fd|Fd|FD|dopen|fdopen|FdOpen)(Ext)?$")
 UNNAMED = re.compile(r"arg\d+$")
 
 
@@ -33,7 +33,8 @@ def find(fn: Function) -> dict[int, str]:
     descriptor = next((i for i in numbers if fn.params[i].name == "fd"), numbers[0] if numbers and TAKES_FD.search(fn.name) else None)
     if descriptor is not None:
         found[descriptor] = "fd"
-    for i in texts:
-        if found and i not in found and (fn.params[i].name == "mode" or UNNAMED.match(fn.params[i].name)):
-            found[i] = "mode"
+    rest = [i for i in texts if found and i not in found and (fn.params[i].name == "mode" or UNNAMED.match(fn.params[i].name))]
+    found.update({i: "mode" for i in rest})
+    if len(rest) > 1:
+        found[rest[0]] = "path"
     return found

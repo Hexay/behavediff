@@ -5,6 +5,7 @@ typedef struct demo_counter demo_counter;
 int demo_same(int a, int b);
 int demo_changed_result(int value);
 size_t demo_overflow(char *dst, size_t dst_size, const char *src, size_t src_size);
+int demo_read_row(void *buf, unsigned row);
 int demo_leftover(char *out, size_t out_size, size_t *actual_out_size);
 int demo_needs_spare_byte(int *buffer, size_t buffer_count);
 int demo_crash(const char *text, size_t text_size);

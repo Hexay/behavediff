@@ -5,10 +5,13 @@ from dataclasses import dataclass
 
 from . import files, structs
 from .header import Function, Header, Param
-from .patterns import (BYTE_POINTER, CALLBACK, FUNCTION_POINTER, INT_POINTER, INTEGER, LENGTH_NAME, NUMBERS, OUT_POINTER,
+from .patterns import (BYTE_POINTER, CALLBACK, FUNCTION_POINTER, INT_POINTER, INTEGER, LENGTH_NAME, MAYBE_LENGTH, NUMBERS, OUT_POINTER,
                        REAL, STRING, pointee, related)
 
 TOUCHES_FILES = re.compile(r"file_?name|path|handle(?!r)|^fd$", re.I)
+
+
+MAX_PARAMS = 12  # IN_SLOT in runtime.h
 
 
 class Unsupported(Exception):
@@ -17,7 +20,7 @@ class Unsupported(Exception):
 
 @dataclass
 class Role:
-    """kind: int, real, len, cstr, buf, bigbuf, cursor, ptrptr, outlen, intptr, array, struct, value, table, obj, peer, helper, callback, null,
+    """kind: int, real, len, cstr, buf, bigbuf, cursor, ptrptr, outlen, intptr, array, struct, value, table, obj, peer, found, helper, callback, null,
     path, mode, file, fd, offset, outptr, reader, writer, version or objsize. `of` links a length to its buffer."""
 
     kind: str
@@ -44,6 +47,13 @@ def returns_text(fn: Function) -> bool:
         fn.ret_canonical == "unsigned char *" and [p.canonical for p in fn.params] == ["const unsigned char *"])
 
 
+def lookup(header: Header, fn: Function) -> str | None:
+    """The struct a function finds and lends out as `const T *`, when some other function takes just that."""
+    found = pointee(fn.ret_canonical)
+    takers = (g for g in header.functions.values() if [p.canonical for p in g.params] == [fn.ret_canonical])
+    return found if found and fn.ret_canonical.startswith("const") and any(takers) else None
+
+
 def _is_int(p: Param) -> bool:
     return bool(INTEGER.match(p.canonical))
 
@@ -55,12 +65,15 @@ def _is_opaque(header: Header, p: Param) -> bool:
 
 
 def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict | None = None,
-             peers: bool = False) -> list[Role]:
+             peers: bool = False, lent: frozenset[str] = frozenset()) -> list[Role]:
     """`obj` names the struct whose live instance the test keeps; without it, objects are refused.
     Creators get NULL callbacks; setters get one that records its calls.
     `helpers` maps other structs to a no-argument function that creates one.
-    `peers` says that a second object of the same type can be created for the call."""
-    if fn.variadic:
+    `peers` says that a second object of the same type can be created for the call.
+    `lent` names the structs that other calls on `obj` look up."""
+    if len(fn.params) > MAX_PARAMS:
+        raise Unsupported("too many parameters")
+    if fn.variadic or any("__va_list_tag" in p.canonical for p in fn.params):
         raise Unsupported("variadic")
     leads_to_file = files.find(fn)
     if "file" in leads_to_file.values() and re.search(r"[Cc]lose", fn.name):
@@ -70,7 +83,7 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
     ret = fn.ret_canonical
     makes_obj = obj and pointee(ret) == obj
     if not (makes_obj or ret == "void" or INTEGER.match(ret) or REAL.match(ret) or returns_text(fn) or returns_bytes(fn)
-            or structs.plain_value(header, ret)):
+            or structs.plain_value(header, ret) or (obj and lookup(header, fn))):
         raise Unsupported(f"returns {fn.ret}")
     roles: list[Role | None] = [None] * len(fn.params)
     has_callback = any(FUNCTION_POINTER.search(p.canonical) or structs.is_table(header, pointee(p.canonical)) for p in fn.params)
@@ -111,7 +124,7 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
             if FUNCTION_POINTER.search(p.canonical) and not CALLBACK.match(p.canonical) and (makes_obj or (obj and ret == "void")):
                 roles[i] = Role("null" if makes_obj else "callback", p)
                 continue
-            roles[i] = Role("obj", p, struct=obj) if is_obj else _single(header, p, obj, helpers or {})
+            roles[i] = Role("obj", p, struct=obj) if is_obj else _single(header, p, obj, helpers or {}, lent)
     _pair_leftover(roles)
     for r in roles:
         if r.kind == "int" and r.param.canonical in ("long", "long long") and re.search("[Ss]eek", fn.name):
@@ -180,7 +193,7 @@ def _pair_length(fn: Function, roles: list, i: int) -> None:
     after = params[i + 1] if i + 1 < len(params) else None
     before = params[i - 1] if i > 0 and roles[i - 1] is None else None
     roles[i] = Role("buf", p)
-    if after and _is_int(after) and not (STRING.match(p.canonical) and not LENGTH_NAME.search(after.name)):
+    if after and _is_int(after) and (LENGTH_NAME if STRING.match(p.canonical) else MAYBE_LENGTH).search(after.name):
         roles[i + 1] = Role("len", after, of=i)
     elif after and INT_POINTER.match(after.canonical) and LENGTH_NAME.search(after.name):
         roles[i + 1] = Role("outlen", after, of=i)
@@ -192,7 +205,7 @@ def _pair_length(fn: Function, roles: list, i: int) -> None:
         roles[i] = Role("bigbuf", p)
 
 
-def _single(header: Header, p: Param, obj: str | None, helpers: dict) -> Role:
+def _single(header: Header, p: Param, obj: str | None, helpers: dict, lent: set[str]) -> Role:
     if _is_int(p):
         return Role("int", p)
     if REAL.match(p.canonical):
@@ -216,6 +229,8 @@ def _single(header: Header, p: Param, obj: str | None, helpers: dict) -> Role:
         return Role("value", p, struct=value)
     if struct and is_cursor(header, struct):
         return Role("cursor", p, struct=struct)
+    if struct and obj and struct in lent:
+        return Role("found", p, struct=struct)
     if struct and obj:
         return Role("helper" if struct in helpers else "null", p, struct=struct)
     if struct:

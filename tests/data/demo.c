@@ -24,6 +24,14 @@ size_t demo_overflow(char *dst, size_t dst_size, const char *src, size_t src_siz
     return n;
 }
 
+/* Fills one row of 16 bytes; the new version does so from the end, which matters only if `row` is taken for a size. */
+int demo_read_row(void *buf, unsigned row) {
+    volatile unsigned char *out = buf;
+    if (row > 9) return -1;
+    for (int i = 0; i < 16; i++) out[is_new ? 15 - i : i] = row;
+    return 0;
+}
+
 /* The new version scribbles after the bytes it reports. */
 int demo_leftover(char *out, size_t out_size, size_t *actual_out_size) {
     *actual_out_size = out_size / 2;

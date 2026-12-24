@@ -5,10 +5,10 @@ from dataclasses import dataclass
 
 from .header import Function, Header
 from .patterns import INTEGER, pointee
-from .roles import Role, Unsupported, classify
+from .roles import Role, Unsupported, classify, lookup
 
 STREAM_FIELDS = {"next_in", "avail_in", "next_out", "avail_out"}
-ENDS = re.compile(r"Close|[a-z_]close(?=_|$)|[Dd]estroy|[Dd]elete|End$|Free$|_free[A-Z_]|^free")
+ENDS = re.compile(r"[Cc]leanup|[Dd]ispose|[Rr]elease|Close|[a-z_]close(?=_|$)|[Dd]estroy|[Dd]elete|End$|Free$|_free[A-Z_]|^free")
 INITIALISES = re.compile(r"Init|_init(?=_|$)")
 CREATES = re.compile(r"[Cc]reate|[Nn]ew|[Aa]lloc")
 
@@ -69,22 +69,46 @@ def _returning(header: Header, makers: list[str]) -> list[str]:
     return [m for m in makers if pointee(header.functions[m].ret_canonical)]
 
 
+def _find_makers(header: Header, names: list[str]) -> dict[str, tuple[str, str]]:
+    """function -> (stem, struct). `TIFFFdOpen` joins `TIFFOpen`, since both return a TIFF."""
+    makers = {n: made for n in names if (made := _maker_stem(header, header.functions[n]))}
+    returning = _returning(header, list(makers))
+    for name in returning:
+        stem, struct = makers[name]
+        shorter = [makers[n][0] for n in returning if makers[n][1] == struct and makers[n][0] and stem.startswith(makers[n][0])]
+        makers[name] = min(shorter, key=len, default=stem), struct
+    return makers
+
+
+def _add_borrowers(header: Header, names: list[str], fam: Family) -> None:
+    """Functions that only take something another call on the object looked up, such as a TIFFField."""
+    lent = {found for n in fam.users if (found := lookup(header, header.functions[n]))}
+    for name in names:
+        params = header.functions[name].params
+        if len(params) == 1 and pointee(params[0].canonical) in lent and name not in fam.members():
+            try:
+                fam.users[name] = classify(header, header.functions[name], fam.struct, lent=lent)
+            except Unsupported:
+                continue
+
+
 def find_families(header: Header, names: list[str]) -> tuple[list[Family], dict[str, str]]:
-    stems = dict(filter(None, (_maker_stem(header, header.functions[n]) for n in names)))
+    makers = _find_makers(header, names)
+    kinds = list(dict.fromkeys(makers.values()))
     helpers = find_helpers(header, names)
-    structs = set(stems.values())
-    creators = _returning(header, [n for n in names if _maker_stem(header, header.functions[n])])
-    peers = {pointee(header.functions[n].ret_canonical) for n in creators}
+    structs = {struct for _, struct in kinds}
+    peers = {makers[n][1] for n in _returning(header, list(makers))}
     families, refused = [], {}
-    for stem, struct in stems.items():
+    for stem, struct in kinds:
         fields = {f for f, _ in header.structs.get(struct, [])}
-        fam = Family(stem, struct, {}, {}, {}, STREAM_FIELDS <= fields)
+        taken = any(f.stem == stem for f in families)
+        fam = Family(f"{stem}_{struct}" if taken else stem, struct, {}, {}, {}, STREAM_FIELDS <= fields)
         for name in names:
             fn = header.functions[name]
-            owner = max((s for s in stems if stems[s] == struct and name.startswith(s)), key=len, default=None)
+            owner = max((s for s, t in kinds if t == struct and name.startswith(s)), key=len, default=None)
             takes = _home(header, fn, structs, helpers) == struct
-            makes = _maker_stem(header, fn) == (stem, struct)
-            if owner not in (stem, None) or not (takes or makes):
+            makes = makers.get(name) == (stem, struct)
+            if not makes and (owner not in (stem, None) or not takes):
                 continue
             try:
                 roles = classify(header, fn, struct, helpers, struct in peers)
@@ -94,6 +118,7 @@ def find_families(header: Header, names: list[str]) -> tuple[list[Family], dict[
             group = fam.makers if makes else fam.enders if ENDS.search(name) else fam.users
             group[name] = roles
         if fam.makers:
+            _add_borrowers(header, names, fam)
             families.append(fam)
     return families, refused
 
@@ -161,6 +186,7 @@ static int seq_{fam.stem}(void) {{
         note_bytes("source", master[SOURCE_SLOT], source_len); cost += source_len * 16;
     }}
     {prepare}
+    {lent_storage(header, [fam])[1]}
     if ((result = PICK(makers).run()) != SAME) return result;
     if (!h_{t}[0]) return SAME;
     fields_{fam.stem}("creation");
@@ -206,3 +232,11 @@ def declarations(header: Header, families: list[Family], structs: set[str]) -> s
     types = [f"typedef {header.c_name(s)} TYPE_{s};" for s in sorted(held | structs)]
     return "\n".join(types + [f"static TYPE_{s} *h_{s}[2];" for s in sorted(held)]
                      + [f"static int peer_{s}(void);" for s in sorted(held)])
+
+
+def lent_storage(header: Header, families: list[Family]) -> tuple[str, str]:
+    """Where looked-up pointers are kept, and the statement that forgets them before a case."""
+    lent = sorted({r.struct for f in families for rs in f.members().values() for r in rs if r.kind == "found"}
+                  | {found for f in families for n in f.members() if (found := lookup(header, header.functions[n]))})
+    return ("\n".join(f"static const {header.c_name(t)} *found_{t}[2];" for t in lent),
+            " ".join(f"found_{t}[0] = found_{t}[1] = 0;" for t in lent))

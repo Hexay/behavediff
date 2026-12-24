@@ -26,7 +26,7 @@ def _arguments() -> argparse.Namespace:
     ap.add_argument("old", help="old shared library (.so)")
     ap.add_argument("new", help="new shared library (.so)")
     ap.add_argument("-I", dest="include", action="append", default=[], help="extra include folder")
-    ap.add_argument("--seconds", type=float, default=2, help="time per generated test (default 2)")
+    ap.add_argument("--seconds", type=float, default=2, help="time per generated test (default 2); an object with many functions gets up to 5 times as much")
     ap.add_argument("--samples", nargs="*", default=[], help="example input files, such as small images or documents")
     ap.add_argument("--ignore", help="file of expected differences, one regular expression per line")
     ap.add_argument("--markdown", help="also write the report to this file as Markdown")

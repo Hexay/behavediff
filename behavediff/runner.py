@@ -103,10 +103,12 @@ class Runner:
             return None
 
     def is_stable(self, f: Finding) -> bool:
-        """True when C agrees with itself, whatever is in fresh memory, and does not misuse memory."""
+        """True when a fresh process shows the same difference, C agrees with itself, and C does not misuse memory."""
         port, c_lib = self.args.new, self.args.old
         seen = [self._replay("fast", c_lib, port, f, {"MALLOC_PERTURB_": fill}) for fill in ("0", "85", "170")]
         if any(r is None or r.stdout != seen[0].stdout or not r.stdout.startswith("1") for r in seen):
+            return False
+        if f"<<< {f.sig}:" not in seen[0].stdout:
             return False
         itself = self._replay("fast", c_lib, str(self.c_copy), f, {"MALLOC_PERTURB_": "85"})
         if itself is None or itself.stdout.startswith("1"):

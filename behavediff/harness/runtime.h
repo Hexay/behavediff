@@ -159,7 +159,8 @@ static void on_tick(int signal) {
     tick_calls = calls;
 }
 
-#define CALL(stmt) (caught = 0, sigsetjmp(escape, 1) == 0 ? (calls++, in_call = 1, (void)(stmt), in_call = 0, 1) : 0)
+/* The handlers use SA_NODEFER, so there is no signal mask to save, which would cost a system call each time. */
+#define CALL(stmt) (caught = 0, sigsetjmp(escape, 0) == 0 ? (calls++, in_call = 1, (void)(stmt), in_call = 0, 1) : 0)
 
 static void start_ticking(void) {
     const char *set = getenv("PORTCHECK_TICK_MS");

@@ -18,7 +18,7 @@ LEVELS = {
     "encoding": "Compressed output differs but still decodes",
     "memory": "Reports its own memory use",
     "version": "Version text",
-    "unstable": "Old library's own answer is not repeatable, or it misuses memory",
+    "unstable": "Not repeatable, or the old library misuses memory",
 }
 ACTIONABLE = ("crash", "wrong", "disagree", "failing")
 

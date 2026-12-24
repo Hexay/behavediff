@@ -17,6 +17,7 @@ CALLBACK = re.compile(r"^int \(\*\)\((.*)\)$")
 FUNCTION_POINTER = re.compile(r"\(\*\)\(")
 STRING = re.compile(r"^const char ?\*$")
 LENGTH_NAME = re.compile(r"len|size|count|avail|bytes|capacity|^n$", re.I)
+MAYBE_LENGTH = re.compile(r"len|size|sz|count|avail|bytes|cap|max|num|room|^(n|c|cc|nb|nmemb|arg\d+)$", re.I)
 GENERIC_WORDS = {"size", "len", "length", "count", "avail", "available", "bytes", "buffer", "buf", "next", "capacity"}
 
 

@@ -107,7 +107,7 @@ def test_reports_removed_functions_and_version_text(report):
 
 
 def test_does_not_blame_unchanged_functions(report):
-    for name in ("demo_same", "demo_overflow", "demo_two_sizes", "demo_pair_low"):
+    for name in ("demo_same", "demo_overflow", "demo_two_sizes", "demo_pair_low", "demo_read_row"):
         assert f"{name} " not in report.stdout.split("Different result")[1]
 
 

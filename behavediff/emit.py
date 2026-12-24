@@ -6,7 +6,7 @@ Each generated `x_NAME` returns SAME, DIFF or INVALID.
 from . import callbacks, files, structs
 from .header import Function, Header
 from .patterns import INTEGER, LENGTH_NAME, REAL, pointee, related
-from .roles import Role, returns_bytes, returns_text
+from .roles import Role, lookup, returns_bytes, returns_text
 from .status import Status
 
 BUFFERS = ("array", "buf", "cstr", "bigbuf", "cursor", "ptrptr")
@@ -58,8 +58,10 @@ def _setup(header: Header, i: int, role: Role) -> list[str]:
         base = f"__typeof__(*({p.spelled})0)"
         value = f"({base})n{role.of}" if role.kind == "outlen" else random_value(
             header, base, p.canonical.replace("*", "").strip())
-        return [f"static {base} v{i}[2]; v{i}[0] = v{i}[1] = {value};",
-                f'note(" *{p.name}=%lld", (long long)v{i}[0]);']
+        room = f"rnd() % 4 ? sizeof({base}) : {BIG}" if role.kind == "intptr" else f"sizeof({base})"
+        return [f"static {base} *v{i}[2]; size_t n{i} = {room}; fill_random({i}, n{i}); *({base} *)master[{i}] = {value};",
+                f"for (int s = 0; s < 2; s++) v{i}[s] = place(s, {i}, n{i});",
+                f'note(" *{p.name}=%lld", (long long)*v{i}[0]);']
     if role.kind == "outptr":
         return [f"static __typeof__(*({p.spelled})0) q{i}[2]; q{i}[0] = q{i}[1] = 0;"]
     if role.kind == "table":
@@ -81,8 +83,8 @@ def _argument(fn: Function, i: int, role: Role) -> str:
              "writer": "(void *)cb_write", "version": "f_version[side]()", "cursor": f"&d{i}[side]",
              "objsize": f"sizeof(TYPE_{role.struct})", "outptr": f"&q{i}[side]", "struct": f"&s{i}[side]",
              "table": f"&s{i}[side]", "value": f"s{i}[side]",
-             "helper": f"k{i}[side]", "peer": f"k{i}[side]", "ptrptr": f"(void *)&p{i}[side]"}
-    return fixed.get(role.kind) or (f"b{i}[side]" if role.kind in BUFFERS else f"&v{i}[side]")
+             "helper": f"k{i}[side]", "peer": f"k{i}[side]", "found": f"found_{role.struct}[side]", "ptrptr": f"(void *)&p{i}[side]"}
+    return fixed.get(role.kind) or (f"b{i}[side]" if role.kind in BUFFERS else f"v{i}[side]")
 
 
 def _place(header: Header, i: int, role: Role) -> str:
@@ -109,13 +111,13 @@ def _written(header: Header, fn: Function, roles: list[Role], i: int) -> str:
         return f"at_most(p{i}[0] - (unsigned char *)b{i}[0], n{i})"
     reported = next((j for j, r in enumerate(roles) if r.kind == "outlen" and r.of == i), None)
     if reported is not None:
-        return f"at_most(v{reported}[0], n{i})"
+        return f"at_most(*v{reported}[0], n{i})"
     if roles[i].param.canonical.startswith("const"):
         return f"n{i}"
     counted = next((j for j, r in enumerate(roles) if r.kind == "intptr" and LENGTH_NAME.search(r.param.name)
                     and related(r.param.name, roles[i].param.name)), None)
     if counted is not None:
-        return f"at_most(v{counted}[0], n{i})"
+        return f"at_most(*v{counted}[0], n{i})"
     outputs = [r for r in roles if r.kind == "buf" and not r.param.canonical.startswith("const")]
     if fn.ret in ("size_t", "ssize_t") and outputs == [roles[i]]:
         return f"at_most(ret[0], n{i})"
@@ -140,8 +142,10 @@ def _compare(header: Header, fn: Function, roles: list[Role], i: int) -> list[st
             if role.kind == "buf" and written.startswith("at_most("):
                 lines.append(f'if (!c_failed && !sig[0] && memcmp(b{i}[0], b{i}[1], n{i})) differ("{fn.name} leaves other bytes in {name}");')
     elif role.kind in ("intptr", "outlen"):
-        lines.append(f'if (v{i}[0] != v{i}[1]) {{ differ("{fn.name} sets *{name}"); note(" old=%lld new=%lld", '
-                     f"(long long)v{i}[0], (long long)v{i}[1]); }}")
+        lines.append(f'if (*v{i}[0] != *v{i}[1]) {{ differ("{fn.name} sets *{name}"); note(" old=%lld new=%lld", '
+                     f"(long long)*v{i}[0], (long long)*v{i}[1]); }}")
+        lines.append(f'if (!sig[0] && !c_failed && memcmp(v{i}[0], v{i}[1], n{i})) {{ differ("{fn.name} writes {name}"); '
+                     f'note_bytes("old", v{i}[0], n{i}); note_bytes("new", v{i}[1], n{i}); }}')
     elif role.kind == "outptr":
         lines.append(f'if (!q{i}[0] != !q{i}[1]) {{ differ("{fn.name} sets *{name}"); '
                      f'note(" old=%s new=%s", q{i}[0] ? "set" : "NULL", q{i}[1] ? "set" : "NULL"); }}')
@@ -169,9 +173,9 @@ def _compare_return(header: Header, fn: Function, roles: list[Role]) -> list[str
     lines = []
     if returns_bytes(fn):
         i = next(i for i, r in enumerate(roles) if r.kind in ("intptr", "outlen"))
-        lines = [f"if (ret[0] && ret[1] && v{i}[0] == v{i}[1] && memcmp(ret[0], ret[1], v{i}[0])) {{ {sig} "
-                 f'note_bytes("old", ret[0], v{i}[0]); note_bytes("new", ret[1], v{i}[0]); }}',
-                 f"if (ret[0] && !sig[0]) remember(ret[0], v{i}[0]);"]
+        lines = [f"if (ret[0] && ret[1] && *v{i}[0] == *v{i}[1] && memcmp(ret[0], ret[1], *v{i}[0])) {{ {sig} "
+                 f'note_bytes("old", ret[0], *v{i}[0]); note_bytes("new", ret[1], *v{i}[0]); }}',
+                 f"if (ret[0] && !sig[0]) remember(ret[0], *v{i}[0]);"]
     return lines + [f'if (!ret[0] != !ret[1]) {{ {sig} note(" old=%s new=%s", ret[0] ? "object" : "NULL", ret[1] ? "object" : "NULL"); }}']
 
 
@@ -192,6 +196,7 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
     body += [f'note("; {fn.name}");', "failed_before += c_failed; c_failed = port_failed = 0;"]
     if fn.ret_canonical != "void":
         body.append(f"static {fn.ret} ret[2];")
+    body += [f'if (!found_{r.struct}[0] || !found_{r.struct}[1]) return SAME;' for r in roles if r.kind == "found"]
     body += [f'if (!k{i}[0]) note(" {roles[i].param.name}=NULL");' for i in peers]
     for i, role in sorted(enumerate(roles), key=lambda r: r[1].kind not in BUFFERS):
         body += _setup(header, i, role)
@@ -226,6 +231,8 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
         body.append(f"c_failed = {status.failed(fn, 'ret[0]')}; port_failed = {status.failed(fn, 'ret[1]')};")
     if creates and pointee(fn.ret_canonical) == obj:
         body.append(f"h_{obj}[0] = ret[0]; h_{obj}[1] = ret[1];")
+    if looked_up := lookup(header, fn):
+        body.append(f"found_{looked_up}[0] = ret[0]; found_{looked_up}[1] = ret[1];")
     body += _compare_return(header, fn, roles)
     for i in range(len(roles)):
         body += _compare(header, fn, roles, i)
