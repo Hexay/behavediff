@@ -32,6 +32,8 @@ class Status:
         zero_names = [n for n, v in self.enums.get(fn.ret_canonical.removeprefix("enum "), {}).items() if v == 0]
         if any(re.search(r"_ERROR(_|$)", n) for n in zero_names):
             return f"({value} == 0)"
+        if any(re.search(r"(^|_)(OK|SUCCESS)$", n) for n in zero_names):
+            return f"({value} != 0)"
         if self.int_failure and fn.ret_canonical == "int" and not ANSWERS.search(fn.name):
             return f"({self.int_failure.format(value)})"
         if fn.ret_canonical in ("int", "long", "long long") and not ANSWERS.search(fn.name):

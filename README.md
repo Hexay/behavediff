@@ -25,18 +25,23 @@ Each of these was confirmed by calling both versions directly, without behavedif
 
 | Upgrade | Call | Old | New |
 | --- | --- | --- | --- |
+| xxHash 0.8.0 → 0.8.3 | `XXH3_64bits_reset_withSecret` with a secret that is too short | rejected | accepted |
 | lz4 1.9.2 → 1.10.0 | `LZ4_decompress_safe_partial` on the single byte `4a` | error `-2` | `0`, not an error |
 | cJSON 1.7.15 → 1.7.18 | printing the number `-0.0` | `-0` | `0` |
 | zlib 1.2.11 → 1.3.1 | `crc32_combine(3, 2, -3)` | returns `3` | never returns |
 | utf8proc 2.8.0 → 2.10.0 | `utf8proc_category_string(80787)` | `Cn` | `Lo` |
+
+The xxHash one can't be seen by reading the function. Its check is still in the 0.8.3 source, but an assertion just
+before it lets optimised gcc and clang builds delete the check. Upstream's current code rejects short secrets again.
 
 A difference is not always a bug. zlib's header says that length must not be negative, and utf8proc moved from
 Unicode 15 to 16. The point is to learn about the change before your users do.
 
 ## Does it cry wolf?
 
-We built one version of each of those four libraries with two compilers (clang and gcc) and compared the builds.
-Over about 260 million cases, behavediff reported no differences worth a look.
+We built one version of each of eight libraries (the five above, http-parser, jansson and libdeflate) with two
+compilers, clang and gcc, and compared the builds. Two false alarms turned up and
+led to fixes. After those, with two new random seeds and about 740 million cases, there were none.
 
 That measures noise from compilers and memory. In a real upgrade it can still report a call that no sensible
 program makes, such as the negative length above.

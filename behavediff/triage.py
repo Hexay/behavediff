@@ -11,9 +11,10 @@ LEVELS = {
     "wrong": "Different result",
     "disagree": "Only one side reports failure",
     "failing": "Both report failure but leave different results",
-    "unclear": "Differs, but the header does not say how big a buffer must be, so this may be the test's fault",
+    "unclear": "Differs, but the header does not say enough to make the call properly, so this may be the test's fault",
     "after": "Differs only after an earlier failed call",
     "known": "On your ignore list",
+    "leftover": "Leaves different bytes after the part it says it wrote",
     "encoding": "Compressed output differs but still decodes",
     "memory": "Reports its own memory use",
     "version": "Version text",
@@ -56,7 +57,9 @@ def load_known(path: str | None) -> list[re.Pattern]:
     return [re.compile(line) for line in lines if line.strip() and not line.startswith("#")]
 
 
-def label(f: Finding, verified: set[str], stable: bool, known: list[re.Pattern], guessed: set[str]) -> str:
+def label(f: Finding, verified: set[str], stable: bool, known: list[re.Pattern], guessed: set[str],
+          fragile: set[str]) -> str:
+    """`fragile` holds functions that also crash the old library now and then, so a crash there proves little."""
     if not stable or not f.text.strip():
         return "unstable"
     if any(k.match(f.sig) for k in known):
@@ -65,8 +68,10 @@ def label(f: Finding, verified: set[str], stable: bool, known: list[re.Pattern],
         return "unclear"
     if "ersion" in f.function and f.sig.endswith("returns"):
         return "version"
+    if " leaves other bytes in " in f.sig:
+        return "leftover"
     if "stops the new library" in f.sig:
-        return "crash"
+        return "unclear" if f.function in fragile else "crash"
     if re.search(r"sizeof|[Mm]emory|estimate", f.function) and f.sig.endswith("returns"):
         return "memory"
     if f.before:

@@ -8,6 +8,7 @@ from .roles import INTEGER, Role, Unsupported, classify, pointee
 
 STREAM_FIELDS = {"next_in", "avail_in", "next_out", "avail_out"}
 ENDS = re.compile(r"Close|[Dd]estroy|[Dd]elete|End$|Free$|_free[A-Z_]|^free")
+INITIALISES = re.compile(r"Init|_init(?=_|$)")
 CREATES = re.compile(r"[Cc]reate|[Nn]ew|[Aa]lloc")
 
 
@@ -40,8 +41,8 @@ def _maker_stem(header: Header, fn: Function) -> tuple[str, str] | None:
             CREATES.search(fn.name) or returned in _freed(header)):
         return f"object_{returned}", returned
     first = pointee(fn.params[0].canonical) if fn.params else None
-    if first in header.structs and "Init" in fn.name:
-        return fn.name.split("Init")[0], first
+    if first in header.structs and INITIALISES.search(fn.name) and not fn.params[0].canonical.startswith("const"):
+        return INITIALISES.split(fn.name)[0], first
     return None
 
 
@@ -52,12 +53,12 @@ def _home(header: Header, fn: Function, structs: set[str], helpers: dict) -> str
 
 
 def find_helpers(header: Header, names: list[str]) -> dict[str, tuple[str, str | None]]:
-    """struct -> (no-argument creator, function that frees it)."""
+    """struct -> (creator that needs nothing but room for the object, function that frees it)."""
     found = {}
     for name in names:
         fn = header.functions[name]
         made = _maker_stem(header, fn)
-        if made and not fn.params:
+        if made and len(fn.params) == (0 if pointee(fn.ret_canonical) else 1):
             frees = (n for n in names if ENDS.search(n) and [pointee(p.canonical) for p in header.functions[n].params] == [made[1]])
             found.setdefault(made[1], (name, next(frees, None)))
     return found

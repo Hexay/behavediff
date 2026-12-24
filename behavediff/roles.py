@@ -175,10 +175,10 @@ def _named_length(fn: Function, roles: list, i: int) -> int | None:
 
 
 def is_guess(roles: list[Role]) -> bool:
-    """True when the header does not say how big one of the buffers must be."""
+    """True when the header does not say how big a buffer must be, or whether an object may be left out."""
     kinds = {r.kind for r in roles}
     sized_output = any(r.kind == "buf" and not r.param.canonical.startswith("const") for r in roles)
-    return "bigbuf" in kinds or ("cstr" in kinds and sized_output)
+    return "bigbuf" in kinds or any(r.kind == "null" and r.struct for r in roles) or ("cstr" in kinds and sized_output)
 
 
 def _pair_length(fn: Function, roles: list, i: int) -> None:

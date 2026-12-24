@@ -65,6 +65,10 @@ def _decodable(rows: list[list[str]]) -> set[str]:
     return {name for name, ran, invalid, differing in rounds if ran - invalid >= 500 and not differing}
 
 
+def _fragile(rows: list[list[str]]) -> set[str]:
+    return {r[1].removeprefix("x_") for r in rows if r[0] == "T" and r[1].startswith("x_") and int(r[3]) > int(r[2]) / 200}
+
+
 def _report(args: argparse.Namespace, findings: list[triage.Finding], notes: list[str], replay: str) -> None:
     title = f"{pathlib.Path(args.old).name} -> {pathlib.Path(args.new).name}"
     summary = triage.summary(findings)
@@ -101,14 +105,14 @@ def _run(args: argparse.Namespace) -> int:
     if args.coverage:
         runner.explore(list(tests))
     rows = runner.run(list(tests), args.seconds)
+    notes = _coverage_notes(rows, tests, refused, sorted(declared - exported(args.new)), len(shared))
     useful = sum(int(r[2]) - int(r[3]) for r in rows if r[0] == "T")
     if not useful:
-        raise HarnessError("no call could be compared, so nothing is known about this upgrade")
+        raise HarnessError("no call could be compared, so nothing is known about this upgrade\n" + "\n".join(notes))
     findings = [triage.parse(r) for r in rows if r[0] == "D"]
     ignored = triage.load_known(args.ignore)
     for f, stable in zip(findings, runner.all_stable(findings)):
-        f.level = triage.label(f, _decodable(rows), stable, ignored, guessed)
-    notes = _coverage_notes(rows, tests, refused, sorted(declared - exported(args.new)), len(shared))
+        f.level = triage.label(f, _decodable(rows), stable, ignored, guessed, _fragile(rows))
     _report(args, findings, notes, _write_replay(args, runner))
     return int(any(f.level in triage.ACTIONABLE for f in findings))
 

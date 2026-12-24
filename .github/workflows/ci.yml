@@ -6,11 +6,32 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with: {enable-cache: false}
       - name: Install clang and bubblewrap
         run: |
           sudo apt-get update && sudo apt-get install -y clang bubblewrap
           # Ubuntu 24.04 blocks the user namespaces that bubblewrap needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv run pytest -q
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the demo library
+        run: |
+          cc -O1 -fPIC -shared -o old.so tests/data/demo.c
+          cc -O2 -fPIC -shared -o same.so tests/data/demo.c
+          cc -O1 -fPIC -shared -DNEW -o new.so tests/data/demo.c
+      - uses: ./
+        with: {header: tests/data/demo.h, old: old.so, new: same.so, options: --seconds 0.5}
+      - id: changed
+        uses: ./
+        continue-on-error: true
+        with: {header: tests/data/demo.h, old: old.so, new: new.so, options: --seconds 0.5}
+      - name: The changed library must fail with a report
+        run: |
+          test "${{ steps.changed.outcome }}" = failure
+          grep -q demo_changed_result report.md

@@ -57,6 +57,26 @@ def test_finds_a_bug_that_needs_a_second_object(report):
     assert "-> other\n    demo_counter_compare\n" in section(report.stdout, "Different result")
 
 
+def test_bytes_after_the_reported_length_are_not_a_changed_result(report):
+    assert "demo_leftover" in section(report.stdout, "Leaves different bytes after the part it says it wrote")
+    assert "demo_leftover" not in section(report.stdout, "Different result")
+
+
+def test_finds_a_bug_in_an_object_the_caller_allocates(report):
+    assert "demo_parser_feed leaves field state" in section(report.stdout, "Different result")
+
+
+def test_a_missing_object_is_called_unclear(report):
+    title = "Differs, but the header does not say enough to make the call properly, so this may be the test's fault"
+    assert "demo_counter_create_with" in section(report.stdout, title)
+    assert "demo_counter_create_with" not in section(report.stdout, "New library crashes or hangs")
+
+
+def test_a_crash_the_old_library_shares_is_called_unclear(report):
+    assert "demo_needs_spare_byte" in report.stdout
+    assert "demo_needs_spare_byte" not in section(report.stdout, "New library crashes or hangs")
+
+
 def test_reports_removed_functions_and_version_text(report):
     assert "Missing from the new library: demo_removed" in report.stdout
     assert "demo_version" in section(report.stdout, "Version text")
@@ -92,6 +112,6 @@ def test_a_library_that_cannot_load_is_an_error(tmp_path):
 
 def test_ignore_list(tmp_path):
     ignore = tmp_path / "ignore.txt"
-    ignore.write_text("# expected\ndemo_changed_result\ndemo_crash\ndemo_counter\n")
+    ignore.write_text("# expected\ndemo_changed_result\ndemo_crash\ndemo_counter\ndemo_parser\n")
     result = compare(tmp_path, build(tmp_path, "old"), build(tmp_path, "new", "-DNEW"), "--ignore", str(ignore))
     assert result.returncode == 0, result.stdout + result.stderr

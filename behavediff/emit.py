@@ -5,7 +5,7 @@ Each generated `x_NAME` returns SAME, DIFF or INVALID.
 
 from . import callbacks
 from .header import Function, Header
-from .roles import INTEGER, REAL, STRING, Role, pointee, returns_bytes
+from .roles import INTEGER, LENGTH_NAME, REAL, STRING, Role, pointee, related, returns_bytes
 from .status import Status
 
 BUFFERS = ("array", "buf", "cstr", "bigbuf", "cursor", "ptrptr")
@@ -84,7 +84,7 @@ def _place(header: Header, i: int, role: Role) -> str:
     return line
 
 
-def _written(header: Header, roles: list[Role], i: int) -> str:
+def _written(header: Header, fn: Function, roles: list[Role], i: int) -> str:
     """The number of bytes of buffer `i` the function says it filled."""
     if roles[i].kind == "cursor":
         at = header.structs[roles[i].struct][2][0]
@@ -94,7 +94,18 @@ def _written(header: Header, roles: list[Role], i: int) -> str:
     if roles[i].kind == "ptrptr":
         return f"at_most(p{i}[0] - (unsigned char *)b{i}[0], n{i})"
     reported = next((j for j, r in enumerate(roles) if r.kind == "outlen" and r.of == i), None)
-    return f"n{i}" if reported is None else f"at_most(v{reported}[0], n{i})"
+    if reported is not None:
+        return f"at_most(v{reported}[0], n{i})"
+    if roles[i].param.canonical.startswith("const"):
+        return f"n{i}"
+    counted = next((j for j, r in enumerate(roles) if r.kind == "intptr" and LENGTH_NAME.search(r.param.name)
+                    and related(r.param.name, roles[i].param.name)), None)
+    if counted is not None:
+        return f"at_most(v{counted}[0], n{i})"
+    outputs = [r for r in roles if r.kind == "buf" and not r.param.canonical.startswith("const")]
+    if fn.ret in ("size_t", "ssize_t") and outputs == [roles[i]]:
+        return f"at_most(ret[0], n{i})"
+    return f"n{i}"
 
 
 def _compare(header: Header, fn: Function, roles: list[Role], i: int) -> list[str]:
@@ -108,10 +119,12 @@ def _compare(header: Header, fn: Function, roles: list[Role], i: int) -> list[st
         lines.append(f'if (p{i}[0] - (unsigned char *)b{i}[0] != p{i}[1] - (unsigned char *)b{i}[1]) '
                      f'differ("{fn.name} moves *{name}");')
     if role.kind in BUFFERS:
-        written = _written(header, roles, i)
+        written = _written(header, fn, roles, i)
         if not role.param.canonical.startswith("const") or role.kind not in ("cursor", "ptrptr"):
             lines.append(f'if (!c_failed && memcmp(b{i}[0], b{i}[1], {written})) {{ differ("{fn.name} writes {name}"); '
                          f'note_bytes("old", b{i}[0], {written}); note_bytes("new", b{i}[1], {written}); }}')
+            if role.kind == "buf" and written.startswith("at_most("):
+                lines.append(f'if (!c_failed && !sig[0] && memcmp(b{i}[0], b{i}[1], n{i})) differ("{fn.name} leaves other bytes in {name}");')
     elif role.kind in ("intptr", "outlen"):
         lines.append(f'if (v{i}[0] != v{i}[1]) {{ differ("{fn.name} sets *{name}"); note(" old=%lld new=%lld", '
                      f"(long long)v{i}[0], (long long)v{i}[1]); }}")
@@ -176,7 +189,12 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
     body.append("for (side = 0; side < 2; side++) {")
     body += [_place(header, i, roles[i]) for i in buffers]
     borrowed = [(i, *helpers[r.struct]) for i, r in enumerate(roles) if r.kind == "helper"]
-    body += [f"    if (!CALL(k{i}[side] = f_{make}[side]()) || !k{i}[side]) return INVALID;" for i, make, _ in borrowed]
+    for i, make, _ in borrowed:
+        if header.functions[make].params:
+            body += [f"    static TYPE_{roles[i].struct} room{i}[2]; k{i}[side] = memset(&room{i}[side], 0, sizeof *room{i});",
+                     f"    if (!CALL(f_{make}[side](k{i}[side]))) return INVALID;"]
+        else:
+            body.append(f"    if (!CALL(k{i}[side] = f_{make}[side]()) || !k{i}[side]) return INVALID;")
     args = ", ".join(_argument(fn, i, r) for i, r in enumerate(roles))
     assign = "" if fn.ret_canonical == "void" else "ret[side] = "
     body += [
@@ -194,7 +212,7 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
     body += _compare_return(fn, roles)
     for i in range(len(roles)):
         body += _compare(header, fn, roles, i)
-    body += [f"if (!sig[0]) remember(b{i}[0], {_written(header, roles, i)});" for i in buffers
+    body += [f"if (!sig[0]) remember(b{i}[0], {_written(header, fn, roles, i)});" for i in buffers
              if not roles[i].param.canonical.startswith("const")]
     body += [f"for (side = 0; side < 2; side++) CALL(f_{free}[side](k{i}[side]));" for i, _, free in borrowed if free]
     body.append("return sig[0] ? DIFF : SAME;")
