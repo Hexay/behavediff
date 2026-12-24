@@ -1,0 +1,25 @@
+name: behavediff
+description: Compare how two builds of a C library behave
+inputs:
+  header: {description: Header of the old version, required: true}
+  old: {description: Old shared library, required: true}
+  new: {description: New shared library, required: true}
+  options: {description: Extra command line options, default: ""}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v5
+    - shell: bash
+      env:
+        HEADER: ${{ inputs.header }}
+        OLD: ${{ inputs.old }}
+        NEW: ${{ inputs.new }}
+        OPTIONS: ${{ inputs.options }}
+      run: |
+        sudo apt-get update && sudo apt-get install -y clang bubblewrap
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+        status=0
+        # OPTIONS is split on purpose: it holds several arguments.
+        uvx --from "$GITHUB_ACTION_PATH" behavediff "$HEADER" "$OLD" "$NEW" --markdown report.md $OPTIONS || status=$?
+        [ -f report.md ] && cat report.md >> "$GITHUB_STEP_SUMMARY"
+        exit $status

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "behavediff"
+version = "0.1.0"
+description = "Find out what a C library upgrade really changes: compares how two builds behave, using only the header"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = ["abi", "c", "differential-testing", "fuzzing", "regression", "rust", "shared-library", "upgrade"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.scripts]
+behavediff = "behavediff.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
