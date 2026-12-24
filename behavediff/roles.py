@@ -3,14 +3,12 @@
 import re
 from dataclasses import dataclass
 
-from . import structs
+from . import files, structs
 from .header import Function, Header, Param
 from .patterns import (BYTE_POINTER, CALLBACK, FUNCTION_POINTER, INT_POINTER, INTEGER, LENGTH_NAME, NUMBERS, OUT_POINTER,
                        REAL, STRING, pointee, related)
 
 TOUCHES_FILES = re.compile(r"file_?name|path|handle(?!r)|^fd$", re.I)
-
-OPENS_FILES = re.compile(r"[Oo]pen|[Ff]ile")
 
 
 class Unsupported(Exception):
@@ -20,7 +18,7 @@ class Unsupported(Exception):
 @dataclass
 class Role:
     """kind: int, real, len, cstr, buf, bigbuf, cursor, ptrptr, outlen, intptr, array, struct, value, table, obj, peer, helper, callback, null,
-    outptr, reader, writer, version or objsize. `of` links a length to its buffer."""
+    path, mode, file, fd, offset, outptr, reader, writer, version or objsize. `of` links a length to its buffer."""
 
     kind: str
     param: Param
@@ -64,8 +62,9 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
     `peers` says that a second object of the same type can be created for the call."""
     if fn.variadic:
         raise Unsupported("variadic")
-    if OPENS_FILES.search(fn.name) and any(STRING.match(p.canonical) for p in fn.params):
-        raise Unsupported("opens files")
+    leads_to_file = files.find(fn)
+    if "file" in leads_to_file.values() and re.search(r"[Cc]lose", fn.name):
+        raise Unsupported("closes a FILE")
     if re.search(r"[Ff]ree|[Rr]ealloc", fn.name) and any(p.canonical == "void *" for p in fn.params):
         raise Unsupported("frees a raw pointer")
     ret = fn.ret_canonical
@@ -76,6 +75,9 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
     roles: list[Role | None] = [None] * len(fn.params)
     has_callback = any(FUNCTION_POINTER.search(p.canonical) or structs.is_table(header, pointee(p.canonical)) for p in fn.params)
     for i, p in enumerate(fn.params):
+        if i in leads_to_file:
+            roles[i] = Role(leads_to_file[i], p)
+            continue
         if TOUCHES_FILES.search(p.name) and pointee(p.canonical) is None:
             raise Unsupported(f"{p.name}: opens files")
         if _is_opaque(header, p):
@@ -111,6 +113,9 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
                 continue
             roles[i] = Role("obj", p, struct=obj) if is_obj else _single(header, p, obj, helpers or {})
     _pair_leftover(roles)
+    for r in roles:
+        if r.kind == "int" and r.param.canonical in ("long", "long long") and re.search("[Ss]eek", fn.name):
+            r.kind = "offset"
     return roles
 
 

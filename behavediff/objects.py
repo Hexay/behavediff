@@ -8,7 +8,7 @@ from .patterns import INTEGER, pointee
 from .roles import Role, Unsupported, classify
 
 STREAM_FIELDS = {"next_in", "avail_in", "next_out", "avail_out"}
-ENDS = re.compile(r"Close|[Dd]estroy|[Dd]elete|End$|Free$|_free[A-Z_]|^free")
+ENDS = re.compile(r"Close|[a-z_]close(?=_|$)|[Dd]estroy|[Dd]elete|End$|Free$|_free[A-Z_]|^free")
 INITIALISES = re.compile(r"Init|_init(?=_|$)")
 CREATES = re.compile(r"[Cc]reate|[Nn]ew|[Aa]lloc")
 
@@ -184,6 +184,7 @@ static int seq_{fam.stem}(void) {{
         result = PICK(enders).run();
         if (!differed && result != SAME) return result;
         if (!sig[0]) compare_sinks("closing");
+        compare_files("closing");
         if (differed) {{ failed_before = was[0]; c_failed = was[1]; port_failed = was[2]; text[text_len = shown] = 0; }}
     }}
     return sig[0] ? DIFF : SAME;

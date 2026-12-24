@@ -75,6 +75,21 @@ def test_finds_changes_in_structs_arrays_and_strings(report, change):
     assert change in section(report.stdout, "Different result")
 
 
+def test_finds_a_different_file(report):
+    different = section(report.stdout, "Different result")
+    assert "demo_save_file leaves a different file" in different
+    assert "closing leaves a different file" in different and "demo_log_close" in different
+
+
+def test_reads_the_same_file_on_both_sides(report):
+    assert "demo_first_byte_file" not in report.stdout.replace("Tested", "")
+
+
+def test_all_shows_examples_for_every_group(tmp_path):
+    result = compare(tmp_path, build(tmp_path, "old"), build(tmp_path, "new", "-DNEW"), "--all")
+    assert "demo_version returns: old=1.0 new=2.0" in section(result.stdout, "Version text")
+
+
 def test_a_missing_object_is_called_unclear(report):
     title = "Differs, but the header does not say enough to make the call properly, so this may be the test's fault"
     assert "demo_counter_create_with" in section(report.stdout, title)
@@ -121,6 +136,6 @@ def test_a_library_that_cannot_load_is_an_error(tmp_path):
 
 def test_ignore_list(tmp_path):
     ignore = tmp_path / "ignore.txt"
-    ignore.write_text("# expected\ndemo_changed_result\ndemo_crash\ndemo_counter\ndemo_parser\ndemo_split\ndemo_make_pair\ndemo_write_digest\ndemo_sum\ndemo_upper\n")
+    ignore.write_text("# expected\ndemo_changed_result\ndemo_crash\ndemo_counter\ndemo_parser\ndemo_split\ndemo_make_pair\ndemo_write_digest\ndemo_sum\ndemo_upper\ndemo_save_file\nclosing leaves a different file\ndemo_log\n")
     result = compare(tmp_path, build(tmp_path, "old"), build(tmp_path, "new", "-DNEW"), "--ignore", str(ignore))
     assert result.returncode == 0, result.stdout + result.stderr

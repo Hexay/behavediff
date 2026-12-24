@@ -99,12 +99,12 @@ def _group(findings: list[Finding]) -> dict[str, dict[str, list[Finding]]]:
     return {level: functions for level, functions in grouped.items() if functions}
 
 
-def render(findings: list[Finding], width: int, markdown: bool) -> str:
+def render(findings: list[Finding], width: int, markdown: bool, everything: bool = False) -> str:
     lines = []
     for level, functions in _group(findings).items():
         title = f"{LEVELS[level]} ({len(functions)} function{'s' if len(functions) > 1 else ''})"
         lines += ["", f"### {title}" if markdown else title]
-        if level not in ACTIONABLE:
+        if level not in ACTIONABLE and not everything:
             lines.append(("" if markdown else "  ") + " ".join(sorted(functions)))
             continue
         for name, group in sorted(functions.items()):

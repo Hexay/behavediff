@@ -41,6 +41,9 @@ static uint64_t rnd_int(void) {
     }
 }
 
+/* Mostly near the data: seeking far ahead while writing would fill the gap with zeros. */
+static long long rnd_offset(void) { return rnd() % 32 ? (long long)(rnd() % 9000) - (rnd() % 4 ? 0 : 4500) : (long long)rnd_int(); }
+
 static double rnd_real(void) {
     static const double odd[] = {0, -0.0, 1, -1, 0.1, 1e308, -1e308, 5e-324, 1e16, 123456789.125, 2147483648.0};
     return rnd() % 2 ? odd[rnd() % 11] : (double)(int64_t)rnd_int() / (1 + rnd() % 1000);

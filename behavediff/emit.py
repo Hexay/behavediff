@@ -3,7 +3,7 @@
 Each generated `x_NAME` returns SAME, DIFF or INVALID.
 """
 
-from . import callbacks, structs
+from . import callbacks, files, structs
 from .header import Function, Header
 from .patterns import INTEGER, LENGTH_NAME, REAL, pointee, related
 from .roles import Role, returns_bytes, returns_text
@@ -25,10 +25,15 @@ def _setup(header: Header, i: int, role: Role) -> list[str]:
     """Picks the input once, shared by both sides."""
     p = role.param
     ctype = p.spelled.replace("const ", "")
-    if role.kind == "int":
-        return [f"{ctype} a{i} = {random_value(header, ctype, p.canonical)}; "
+    if role.kind in ("int", "offset"):
+        value = f"({ctype})rnd_offset()" if role.kind == "offset" else random_value(header, ctype, p.canonical)
+        return [f"{ctype} a{i} = {value}; "
                 f"cost += (uint64_t)a{i} > 4096 ? 4096 : (size_t)a{i};",
                 f'note(" {p.name}=%lld", (long long)a{i});']
+    if role.kind == "mode":
+        return [f"const char *a{i} = pick_mode();"]
+    if role.kind in files.KINDS:
+        return ["ready_file();"]
     if role.kind == "real":
         return [f'{ctype} a{i} = rnd_real(); note(" {p.name}=%g", (double)a{i});']
     if role.kind in ("buf", "cursor", "ptrptr"):
@@ -47,7 +52,7 @@ def _setup(header: Header, i: int, role: Role) -> list[str]:
     if role.kind == "bigbuf":
         return [f"size_t n{i} = {BIG}; fill_random({i}, n{i});", f'note_bytes("{p.name}", master[{i}], n{i});']
     if role.kind == "cstr":
-        return [f"size_t n{i} = fill_cstr({i}, rnd_len()); int null{i} = rnd() % 3 == 0; if (null{i}) n{i} = 0; cost += n{i} * 16;",
+        return [f"size_t n{i} = fill_cstr({i}, rnd_len()); int null{i} = rnd() % 8 == 0; if (null{i}) n{i} = 0; cost += n{i} * 16;",
                 f'if (null{i}) note(" {p.name}=NULL"); else note_bytes("{p.name}", master[{i}], n{i});']
     if role.kind in ("intptr", "outlen"):
         base = f"__typeof__(*({p.spelled})0)"
@@ -66,13 +71,13 @@ def _setup(header: Header, i: int, role: Role) -> list[str]:
 
 
 def _argument(fn: Function, i: int, role: Role) -> str:
-    if role.kind in ("int", "real"):
+    if role.kind in ("int", "real", "offset", "mode"):
         return f"a{i}"
     if role.kind == "callback":
         return f"(on{i} ? (void *){callbacks.name(fn, i)} : 0)"
     if role.kind == "len":
         return f"n{role.of}"
-    fixed = {"obj": f"h_{role.struct}[side]", "null": "0", "reader": "(void *)cb_read",
+    fixed = {"path": '"file"', "file": "open_stream()", "fd": 'open("file", O_RDWR)', "obj": f"h_{role.struct}[side]", "null": "0", "reader": "(void *)cb_read",
              "writer": "(void *)cb_write", "version": "f_version[side]()", "cursor": f"&d{i}[side]",
              "objsize": f"sizeof(TYPE_{role.struct})", "outptr": f"&q{i}[side]", "struct": f"&s{i}[side]",
              "table": f"&s{i}[side]", "value": f"s{i}[side]",
@@ -198,7 +203,7 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
             body.append(f"static unsigned char *p{i}[2];")
         if role.kind == "helper":
             body.append(f"static TYPE_{role.struct} *k{i}[2];")
-    body.append("for (side = 0; side < 2; side++) {")
+    body += ["for (side = 0; side < 2; side++) {", "    enter_folder();"]
     body += [_place(header, i, roles[i]) for i in buffers]
     borrowed = [(i, *helpers[r.struct]) for i, r in enumerate(roles) if r.kind == "helper"]
     for i, make, _ in borrowed:
@@ -227,6 +232,8 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
     body += [f"if (!sig[0]) remember(b{i}[0], {_written(header, fn, roles, i)});" for i in buffers
              if not roles[i].param.canonical.startswith("const")]
     body += [f"for (side = 0; side < 2; side++) CALL(f_{free}[side](k{i}[side]));" for i, _, free in borrowed if free]
+    if any(r.kind in files.KINDS for r in roles):
+        body.append(f'compare_files("{fn.name}");')
     if not obj and any(r.kind == "table" for r in roles):
         body.append(f'compare_events("{fn.name}");')
     body.append("return sig[0] ? DIFF : SAME;")

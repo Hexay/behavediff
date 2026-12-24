@@ -23,6 +23,14 @@ void demo_write_digest(demo_digest *digest, unsigned long value);
 double demo_sum(const double *numbers, int count);
 unsigned char *demo_upper(const unsigned char *text);
 
+int demo_save_file(const char *path, const char *data, size_t data_size);
+int demo_first_byte_file(const char *path);
+
+typedef struct demo_log demo_log;
+demo_log *demo_log_open(const char *path, const char *mode);
+int demo_log_write(demo_log *log, const char *data, size_t data_size);
+int demo_log_close(demo_log *log);
+
 typedef struct demo_parser { int state; void (*on_data)(int); } demo_parser;
 void demo_parser_init(demo_parser *parser);
 int demo_parser_feed(demo_parser *parser, const char *data, size_t data_size);

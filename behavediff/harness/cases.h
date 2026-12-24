@@ -15,6 +15,7 @@ static struct progress { unsigned long id, tally[3]; struct finding kept[KEEP]; 
 static unsigned skip_mask;
 
 static int run_case(int (*test)(void), unsigned long id, unsigned mask) {
+    forget_files();
     choose_recipe(base_seed * 0x9E3779B97F4A7C15ULL ^ id * 0xA24BAED4963EE407ULL);
     used_count = 0;
     skip_mask = mask;
@@ -92,6 +93,7 @@ static int in_child(const char *name, int (*test)(void), double seconds, double 
     fflush(stdout);
     pid_t pid = fork();
     if (pid == 0) {
+        setrlimit(RLIMIT_FSIZE, &(struct rlimit){FILE_LIMIT, FILE_LIMIT});
         setrlimit(RLIMIT_AS, &(struct rlimit){3UL << 30, 3UL << 30});
         freopen("/dev/null", "w", stderr);
         start_ticking();

@@ -38,11 +38,16 @@ before it lets optimised gcc and clang builds delete the check. Upstream's curre
 A difference is not always a bug. md4c's change is a fix listed in its changelog. zlib's header says that length must not be negative, and utf8proc moved from
 Unicode 15 to 16. The point is to learn about the change before your users do.
 
+It also led us to a memory leak in zlib 1.3.1 and earlier. If a program opens a `.gz` file for writing, seeks forward
+and closes it, the gap is filled with old heap contents where there should be zeros. behavediff had set the case aside
+because the old library's answer changed from run to run, and a small C program then showed why. zlib had already fixed
+it in 1.4. Use `--all` to see such cases.
+
 ## Does it cry wolf?
 
 We built one version of each of nine libraries (the six above, http-parser, jansson and libdeflate) with two
 compilers, clang and gcc, and compared the builds. Two false alarms turned up in early runs and led to fixes. The
-latest run, about 183 million cases with a new random seed, had none.
+latest run, about 220 million cases with a new random seed, had none.
 
 That measures noise from compilers and memory. In a real upgrade it can still report a call that no sensible
 program makes, such as the negative length above.
@@ -70,6 +75,7 @@ behavediff HEADER OLD.so NEW.so
 | `--ignore FILE` | expected differences, one regular expression per line |
 | `--markdown FILE` | also write the report as Markdown |
 | `--old-asan LIB` | old library built with `-fsanitize=address`; removes more false alarms |
+| `--all` | show an example for every group, including those set aside |
 | `-I DIR` | extra include folder |
 
 Exit status is `0` for no differences worth a look, `1` for differences, and `2` if the comparison could not be
@@ -100,20 +106,22 @@ The new library can be anything with the same C interface, including a Rust rewr
 2. behavediff writes a C program that loads both libraries and makes the same calls on each, including random
    sequences of calls on one object. Callbacks record what they were sent, so that is compared too. Buffers end at a protected page, so an overrun is caught at once.
 3. If the old library crashes on an input, the case is thrown away, because the call itself was probably wrong.
-4. Each difference is shortened, then replayed with different memory contents and with the old library against
+4. Functions that take a path, a `FILE *` or a file descriptor get a small file of their own for each library, and the two
+   files are compared afterwards.
+5. Each difference is shortened, then replayed with different memory contents and with the old library against
    itself. If the old library doesn't agree with itself, the difference is set aside.
 
 Everything runs in a sandbox with no network and a read-only file system, because random arguments can reach
-functions that touch files.
+any file on the machine.
 
 ## Limits
 
 - It can't show that two versions are the same. It only shows differences it happened to reach, and rare ones may
   appear in one run and not in the next.
 - It skips functions it doesn't understand and lists them in the report. Typical ones use variable
-  arguments, open files, or return a raw pointer. In the upgrades above it tested all 42 xxHash
-  functions, 40 of 41 in lz4, 75 of 78 in cJSON, 26 of 29 in utf8proc and 47 of 79 in zlib.
-- It does badly on libraries built around files or large structures. In libtiff it could test 19 of 187 functions.
+  arguments or return a raw pointer. In the upgrades above it tested all 42 xxHash
+  functions, 40 of 41 in lz4, 75 of 78 in cJSON, 26 of 29 in utf8proc and 74 of 79 in zlib.
+- It does badly on libraries built around large structures. An early version could test only 19 of libtiff's 187 functions.
 - If the old library crashed on an input and the new one doesn't, you won't hear about it.
 - It loads and runs the libraries you give it. The sandbox limits the damage but isn't a defence against hostile
   code.

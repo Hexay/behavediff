@@ -1,6 +1,7 @@
 /* Built twice; -DNEW plants the differences the tests look for. */
 #include "demo.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -77,6 +78,42 @@ unsigned char *demo_upper(const unsigned char *text) {
     for (unsigned char *c = copy; c && *c; c++)
         if (*c >= 'a' && *c <= (is_new ? 'y' : 'z')) *c -= 32;
     return copy;
+}
+
+/* The new version loses the last byte of long data. */
+int demo_save_file(const char *path, const char *data, size_t data_size) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    fwrite(data, 1, data_size - (is_new && data_size > 20), f);
+    return fclose(f);
+}
+
+int demo_first_byte_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    int byte = f ? fgetc(f) : -2;
+    if (f) fclose(f);
+    return byte;
+}
+
+struct demo_log { FILE *file; int writes; };
+
+demo_log *demo_log_open(const char *path, const char *mode) {
+    demo_log *log = calloc(1, sizeof *log);
+    if (log && !(log->file = fopen(path, mode))) { free(log); log = NULL; }
+    return log;
+}
+
+int demo_log_write(demo_log *log, const char *data, size_t data_size) {
+    log->writes++;
+    return fwrite(data, 1, data_size, log->file) == data_size ? 0 : -1;
+}
+
+/* The new version adds a line at the end when there were two writes. */
+int demo_log_close(demo_log *log) {
+    if (is_new && log->writes == 2) fputs("\n", log->file);
+    fclose(log->file);
+    free(log);
+    return 0;
 }
 
 void demo_parser_init(demo_parser *parser) { memset(parser, 0, sizeof *parser); }

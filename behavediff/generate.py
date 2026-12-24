@@ -4,7 +4,7 @@ import pathlib
 import re
 import subprocess
 
-from . import callbacks, emit, objects, roundtrip, structs
+from . import callbacks, emit, files, objects, roundtrip, structs
 from . import header as hdr
 from .patterns import STRING
 from .roles import Unsupported, classify, is_guess
@@ -56,6 +56,7 @@ def generate(paths: list[str], header: hdr.Header, names: list[str]) -> tuple[st
         f"static const long long constants[] = {{{', '.join(header_constants(text))}}};",
         f"static const int writes_through_callback = {int(any(r.kind == 'writer' for r in roles))};",
         f"static const int records_events = {int(any(r.kind in ('callback', 'table') for r in roles))};",
+        f"static const int uses_files = {int(any(r.kind in files.KINDS for r in roles))};",
         '#include "runtime.h"', *(f'#include "{p}"' for p in paths),
         "static const char *(*f_version[2])(void);", "\n".join(pointers),
         objects.declarations(header, families, set().union(*of_kind.values())),

@@ -36,6 +36,7 @@ def _arguments() -> argparse.Namespace:
     ap.add_argument("--explore", type=float, default=10, help="seconds of exploring per object with --old-coverage")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--all", action="store_true", help="show an example for every group, not just the ones worth a look")
     ap.add_argument("--width", type=int, default=200, help="longest line to print")
     ap.add_argument("--out", help="folder for the generated test program (default: a new temporary folder)")
     return ap.parse_args()
@@ -72,11 +73,11 @@ def _fragile(rows: list[list[str]]) -> set[str]:
 def _report(args: argparse.Namespace, findings: list[triage.Finding], notes: list[str], replay: str) -> None:
     title = f"{pathlib.Path(args.old).name} -> {pathlib.Path(args.new).name}"
     summary = triage.summary(findings)
-    print("\n".join([title, *notes, triage.render(findings, args.width, markdown=False), "", summary]))
+    print("\n".join([title, *notes, triage.render(findings, args.width, markdown=False, everything=args.all), "", summary]))
     if findings:
         print(f"\nTo replay a case: {replay} TEST CASE MASK")
     if args.markdown:
-        parts = [f"## {title}", summary, *(f"- {n}" for n in notes), triage.render(findings, args.width, markdown=True)]
+        parts = [f"## {title}", summary, *(f"- {n}" for n in notes), triage.render(findings, args.width, markdown=True, everything=args.all)]
         pathlib.Path(args.markdown).write_text("\n\n".join(parts[:2]) + "\n\n" + "\n".join(parts[2:]) + "\n")
 
 
