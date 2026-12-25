@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 from . import header as hdr
-from . import triage
+from . import triage, varargs
 from .generate import exported, generate
 from .runner import MAX_SAMPLE, HarnessError, Runner
 
@@ -113,7 +113,7 @@ def _run(args: argparse.Namespace) -> int:
     findings = [triage.parse(r) for r in rows if r[0] == "D"]
     ignored = triage.load_known(args.ignore)
     for f, stable in zip(findings, runner.all_stable(findings)):
-        f.level = triage.label(f, _decodable(rows), stable, ignored, guessed, _fragile(rows))
+        f.level = triage.label(f, _decodable(rows), stable, ignored, guessed, _fragile(rows) | varargs.keyed(header, shared))
     _report(args, findings, notes, _write_replay(args, runner))
     return int(any(f.level in triage.ACTIONABLE for f in findings))
 

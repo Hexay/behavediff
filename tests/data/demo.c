@@ -1,6 +1,7 @@
 /* Built twice; -DNEW plants the differences the tests look for. */
 #include "demo.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +13,7 @@ enum { is_new = 0 };
 int demo_removed(void) { return 0; }
 #endif
 
-struct demo_counter { long long total; int calls; };
+struct demo_counter { long long total; int calls, step, limit; double scale; };
 
 int demo_same(int a, int b) { return (int)((unsigned)a * 31u + (unsigned)b); }
 
@@ -50,6 +51,23 @@ int demo_crash(const char *text, size_t text_size) {
     if (!text_size) return 0;
     return is_new && text_size > 1000 ? *(volatile int *)8 : text[0] != 0;
 }
+
+/* The new version cuts the text one byte early. */
+int demo_snprintf(char *out, size_t out_size, const char *format, ...) {
+    va_list more;
+    va_start(more, format);
+    int n = vsnprintf(out, out_size, format, more);
+    va_end(more);
+    if (is_new && out_size > 1 && n >= (int)out_size) out[out_size - 2] = 0;
+    return n;
+}
+
+size_t demo_read_items(void *out, size_t size, size_t nitems) {
+    for (size_t i = 0; i < size * nitems; i++) ((volatile unsigned char *)out)[i] = i;
+    return nitems;
+}
+
+int demo_pack(const char *recipe, ...) { return recipe != NULL; }
 
 const char *demo_version(void) { return is_new ? "2.0" : "1.0"; }
 
@@ -155,6 +173,31 @@ void demo_counter_add(demo_counter *counter, int amount) {
 int demo_counter_compare(const demo_counter *counter, const demo_counter *other) {
     if (!other || counter->total == other->total) return 0;
     return (counter->total < other->total) == is_new;
+}
+
+/* The new version negates a scale that replaces a negative one. */
+int demo_counter_set(demo_counter *counter, int option, ...) {
+    va_list more;
+    va_start(more, option);
+    int known = 1;
+    if (option == DEMO_OPTION_STEP) counter->step = va_arg(more, int);
+    else if (option == DEMO_OPTION_LIMIT) counter->limit = *va_arg(more, const int *);
+    else if (option == DEMO_OPTION_SCALE) counter->scale = va_arg(more, double) * (is_new && counter->scale < 0 ? -1 : 1);
+    else known = 0;
+    va_end(more);
+    return known;
+}
+
+int demo_counter_get(demo_counter *counter, int option, ...) {
+    va_list more;
+    va_start(more, option);
+    int known = 1;
+    if (option == DEMO_OPTION_STEP) *va_arg(more, int *) = counter->step;
+    else if (option == DEMO_OPTION_LIMIT) *va_arg(more, int *) = counter->limit;
+    else if (option == DEMO_OPTION_SCALE) *va_arg(more, double *) = counter->scale;
+    else known = 0;
+    va_end(more);
+    return known;
 }
 
 int demo_counter_total(const demo_counter *counter) { return counter->total > 1000; }

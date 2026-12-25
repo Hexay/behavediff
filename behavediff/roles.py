@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from . import files, structs
+from . import files, structs, varargs
 from .header import Function, Header, Param
 from .patterns import (BYTE_POINTER, CALLBACK, FUNCTION_POINTER, INT_POINTER, INTEGER, LENGTH_NAME, MAYBE_LENGTH, NUMBERS, OUT_POINTER,
                        REAL, STRING, pointee, related)
@@ -21,7 +21,7 @@ class Unsupported(Exception):
 @dataclass
 class Role:
     """kind: int, real, len, cstr, buf, bigbuf, cursor, ptrptr, outlen, intptr, array, struct, value, table, obj, peer, found, helper, callback, null,
-    path, mode, file, fd, offset, outptr, reader, writer, version or objsize. `of` links a length to its buffer."""
+    path, mode, file, fd, offset, outptr, reader, writer, version, objsize, format, key, unit or items. `of` links a length to its buffer."""
 
     kind: str
     param: Param
@@ -73,8 +73,9 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
     `lent` names the structs that other calls on `obj` look up."""
     if len(fn.params) > MAX_PARAMS:
         raise Unsupported("too many parameters")
-    if fn.variadic or any("__va_list_tag" in p.canonical for p in fn.params):
-        raise Unsupported("variadic")
+    extra = varargs.style(fn) if fn.variadic else None
+    if (fn.variadic and not extra) or any("__va_list_tag" in p.canonical for p in fn.params):
+        raise Unsupported("variable arguments")
     leads_to_file = files.find(fn)
     if "file" in leads_to_file.values() and re.search(r"[Cc]lose", fn.name):
         raise Unsupported("closes a FILE")
@@ -88,6 +89,9 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
     roles: list[Role | None] = [None] * len(fn.params)
     has_callback = any(FUNCTION_POINTER.search(p.canonical) or structs.is_table(header, pointee(p.canonical)) for p in fn.params)
     for i, p in enumerate(fn.params):
+        if extra and i == len(fn.params) - 1:
+            roles[i] = Role(extra, p)
+            continue
         if i in leads_to_file:
             roles[i] = Role(leads_to_file[i], p)
             continue
@@ -126,6 +130,7 @@ def classify(header: Header, fn: Function, obj: str | None = None, helpers: dict
                 continue
             roles[i] = Role("obj", p, struct=obj) if is_obj else _single(header, p, obj, helpers or {}, lent)
     _pair_leftover(roles)
+    _pair_items(roles)
     for r in roles:
         if r.kind == "int" and r.param.canonical in ("long", "long long") and re.search("[Ss]eek", fn.name):
             r.kind = "offset"
@@ -149,6 +154,13 @@ def _pair_leftover(roles: list[Role]) -> None:
     if len(texts) == len(lengths) == 1:
         roles[texts[0]].kind = "buf"
         roles[lengths[0]] = Role("len", roles[lengths[0]].param, of=texts[0])
+
+
+def _pair_items(roles: list[Role]) -> None:
+    """`buffer, size, nitems`, as fread has it: the buffer holds size * nitems bytes."""
+    for i, (size, count) in enumerate(zip(roles, roles[1:])):
+        if size.kind == "len" and count.kind == "int" and re.match(r"n_?(items|memb)$", count.param.name):
+            roles[i], roles[i + 1] = Role("unit", size.param, of=size.of), Role("items", count.param, of=size.of)
 
 
 def _pair_count(fn: Function, roles: list, i: int) -> None:

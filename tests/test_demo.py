@@ -85,6 +85,20 @@ def test_reads_the_same_file_on_both_sides(report):
     assert "demo_first_byte_file" not in report.stdout.replace("Tested", "")
 
 
+def test_finds_a_change_in_a_printf_like_function(report):
+    assert "demo_snprintf writes out" in section(report.stdout, "Different result")
+
+
+def test_finds_a_change_that_is_set_and_read_back_through_variable_arguments(report):
+    different = section(report.stdout, "Different result")
+    assert different.count("demo_counter_set option=103") == 2
+    assert "demo_counter_get writes through its variable arguments" in different
+
+
+def test_says_when_variable_arguments_are_not_understood(report):
+    assert "Not tested (variable arguments): demo_pack" in report.stdout
+
+
 def test_all_shows_examples_for_every_group(tmp_path):
     result = compare(tmp_path, build(tmp_path, "old"), build(tmp_path, "new", "-DNEW"), "--all")
     assert "demo_version returns: old=1.0 new=2.0" in section(result.stdout, "Version text")
@@ -107,7 +121,7 @@ def test_reports_removed_functions_and_version_text(report):
 
 
 def test_does_not_blame_unchanged_functions(report):
-    for name in ("demo_same", "demo_overflow", "demo_two_sizes", "demo_pair_low", "demo_read_row"):
+    for name in ("demo_same", "demo_overflow", "demo_two_sizes", "demo_pair_low", "demo_read_row", "demo_read_items"):
         assert f"{name} " not in report.stdout.split("Different result")[1]
 
 
@@ -134,8 +148,13 @@ def test_a_library_that_cannot_load_is_an_error(tmp_path):
     assert "not_there" in result.stderr
 
 
+def test_an_item_size_and_count_fit_the_buffer(report):
+    barely = re.search(r"Barely tested.*", report.stdout)[0]
+    assert "demo_read_items" not in barely + report.stdout.split("Different result")[1]
+
+
 def test_ignore_list(tmp_path):
     ignore = tmp_path / "ignore.txt"
-    ignore.write_text("# expected\ndemo_changed_result\ndemo_crash\ndemo_counter\ndemo_parser\ndemo_split\ndemo_make_pair\ndemo_write_digest\ndemo_sum\ndemo_upper\ndemo_save_file\nclosing leaves a different file\ndemo_log\n")
+    ignore.write_text("# expected\ndemo_changed_result\ndemo_crash\ndemo_counter\ndemo_parser\ndemo_split\ndemo_make_pair\ndemo_write_digest\ndemo_sum\ndemo_upper\ndemo_save_file\nclosing leaves a different file\ndemo_log\ndemo_snprintf\n")
     result = compare(tmp_path, build(tmp_path, "old"), build(tmp_path, "new", "-DNEW"), "--ignore", str(ignore))
     assert result.returncode == 0, result.stdout + result.stderr

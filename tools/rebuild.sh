@@ -20,3 +20,10 @@ build jansson -DHAVE_CONFIG_H -I"$j/b/include" -I"$j/b/private_include" -I"$j/sr
 build libdeflate -I"$d" "$d"/lib/*.c "$d"/lib/*/cpu_features.c
 build httpparser "$root/httpparser-v2.7.1/http_parser.c"
 build md4c "$root/md4c-release-0.4.6/src/md4c.c"
+
+off=()
+for part in tiff-{tools,tests,contrib,docs,cxx} zlib pixarlog libdeflate jpeg old-jpeg jbig lerc lzma zstd webp; do off+=("-D$part=OFF"); done
+cmake -S "$root/libtiff-v4.5.0" -B "$out/libtiff-build" -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+    -DCMAKE_C_FLAGS=-w "${off[@]}" > "$out/libtiff-build.log" 2>&1
+make -C "$out/libtiff-build" -j4 tiff >> "$out/libtiff-build.log" 2>&1
+cp -L "$out/libtiff-build/libtiff/libtiff.so" "$out/libtiff.so"

@@ -18,7 +18,7 @@
 #include <unistd.h>
 
 enum { SAME, DIFF, INVALID };
-enum { IN_SLOT = 12, OUT_SLOT, SOURCE_SLOT, FILE_SLOT, SLOTS };
+enum { IN_SLOT = 12, OUT_SLOT, SOURCE_SLOT, FILE_SLOT, EXTRA_SLOT, SLOTS };
 #define SLOT_BYTES 65536
 #define PICK(list) (list)[rnd() % (sizeof(list) / sizeof *(list))]
 
@@ -140,6 +140,7 @@ static void compare_sinks(const char *op) {
 }
 
 #include "files.h"
+#include "varargs.h"
 
 static void on_fault(int signal) {
     static int outside;
@@ -172,6 +173,7 @@ static void start_ticking(void) {
 static void setup(char **paths) {
     long page = sysconf(_SC_PAGESIZE);
     setup_files();
+    setup_extra();
     for (int s = 0; s < 2; s++) {
         lib[s] = dlopen(paths[s], RTLD_NOW | RTLD_LOCAL | LOAD_FLAGS);
         if (!lib[s]) { fprintf(stderr, "%s\n", dlerror()); exit(2); }

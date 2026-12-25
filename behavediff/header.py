@@ -20,6 +20,7 @@ class Function:
     ret_canonical: str
     params: list[Param]
     variadic: bool
+    formatted: bool = False
 
 
 @dataclass
@@ -30,6 +31,7 @@ class Header:
     anonymous: set[str] = field(default_factory=set)
     unions: set[str] = field(default_factory=set)
     enums: dict[str, dict[str, int]] = field(default_factory=dict)
+    macros: dict[str, int] = field(default_factory=dict)
 
     def c_name(self, struct: str) -> str:
         return struct if struct in self.anonymous else f"{'union' if struct in self.unions else 'struct'} {struct}"
@@ -64,11 +66,20 @@ def _enum_values(node: dict) -> dict[str, int]:
     return values
 
 
+def _clang(path: str, include_dirs: list[str], *flags: str) -> str:
+    cmd = ["clang", *flags, "-w", "-include", "stdio.h", *(f"-I{d}" for d in include_dirs), "-x", "c", path]
+    return subprocess.run(cmd, check=True, capture_output=True, encoding="utf-8", errors="replace").stdout
+
+
+def _macros(text: str) -> dict[str, int]:
+    """Macros that stand for one whole number."""
+    found = re.findall(r"^#define (\w+) \(?(-?(?:0[xX][0-9a-fA-F]+|0|[1-9]\d*))[uUlL]*\)?$", text, re.M)
+    return {name: int(value, 0) for name, value in found}
+
+
 def parse(path: str, include_dirs: list[str]) -> Header:
-    cmd = ["clang", "-fsyntax-only", "-w", "-Xclang", "-ast-dump=json", "-include", "stdio.h"]
-    cmd += [f"-I{d}" for d in include_dirs] + ["-x", "c", path]
-    ast = json.loads(subprocess.run(cmd, check=True, capture_output=True).stdout)
-    header = Header()
+    ast = json.loads(_clang(path, include_dirs, "-fsyntax-only", "-Xclang", "-ast-dump=json"))
+    header = Header(macros=_macros(_clang(path, include_dirs, "-E", "-dM")))
     raw, unnamed, unnamed_enums = [], {}, {}
     for node in ast["inner"]:
         kind, name = node["kind"], node.get("name")
@@ -107,6 +118,7 @@ def parse(path: str, include_dirs: list[str]) -> Header:
             for i, p in enumerate(q for q in node.get("inner", []) if q["kind"] == "ParmVarDecl")
         ]
         header.functions[node["name"]] = Function(
-            node["name"], ret, header.canonical(ret), params, node.get("variadic", False)
+            node["name"], ret, header.canonical(ret), params, node.get("variadic", False),
+            any(q["kind"] == "FormatAttr" for q in node.get("inner", []))
         )
     return header

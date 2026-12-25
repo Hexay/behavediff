@@ -17,6 +17,7 @@ static unsigned skip_mask;
 
 static int run_case(int (*test)(void), unsigned long id, unsigned mask) {
     forget_files();
+    forget_extra();
     choose_recipe(base_seed * 0x9E3779B97F4A7C15ULL ^ id * 0xA24BAED4963EE407ULL);
     used_count = 0;
     skip_mask = mask;

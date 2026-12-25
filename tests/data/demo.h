@@ -10,6 +10,9 @@ int demo_leftover(char *out, size_t out_size, size_t *actual_out_size);
 int demo_needs_spare_byte(int *buffer, size_t buffer_count);
 int demo_crash(const char *text, size_t text_size);
 int demo_removed(void);
+size_t demo_read_items(void *out, size_t size, size_t nitems);
+int demo_snprintf(char *out, size_t out_size, const char *format, ...);
+int demo_pack(const char *recipe, ...);
 const char *demo_version(void);
 void demo_two_sizes(const char *source, char *dest, int isize, int maxOutputSize);
 
@@ -42,5 +45,10 @@ demo_counter *demo_counter_create(void);
 demo_counter *demo_counter_create_from(int start);
 void demo_counter_add(demo_counter *counter, int amount);
 int demo_counter_compare(const demo_counter *counter, const demo_counter *other);
+#define DEMO_OPTION_STEP 101
+#define DEMO_OPTION_LIMIT 102
+#define DEMO_OPTION_SCALE 0x67
+int demo_counter_set(demo_counter *counter, int option, ...);
+int demo_counter_get(demo_counter *counter, int option, ...);
 int demo_counter_total(const demo_counter *counter);
 void demo_counter_destroy(demo_counter *counter);

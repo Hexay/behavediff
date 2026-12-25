@@ -3,13 +3,13 @@
 Each generated `x_NAME` returns SAME, DIFF or INVALID.
 """
 
-from . import callbacks, files, structs
+from . import callbacks, files, structs, varargs
 from .header import Function, Header
 from .patterns import INTEGER, LENGTH_NAME, REAL, pointee, related
 from .roles import Role, lookup, returns_bytes, returns_text
 from .status import Status
 
-BUFFERS = ("array", "buf", "cstr", "bigbuf", "cursor", "ptrptr")
+BUFFERS = ("array", "buf", "cstr", "bigbuf", "cursor", "ptrptr", "format")
 BIG = 8192
 
 
@@ -21,7 +21,7 @@ def random_value(header: Header, ctype: str, canonical: str) -> str:
     return f"({ctype})rnd_int()"
 
 
-def _setup(header: Header, i: int, role: Role) -> list[str]:
+def _setup(header: Header, fn: Function, i: int, role: Role) -> list[str]:
     """Picks the input once, shared by both sides."""
     p = role.param
     ctype = p.spelled.replace("const ", "")
@@ -30,8 +30,14 @@ def _setup(header: Header, i: int, role: Role) -> list[str]:
         return [f"{ctype} a{i} = {value}; "
                 f"cost += (uint64_t)a{i} > 4096 ? 4096 : (size_t)a{i};",
                 f'note(" {p.name}=%lld", (long long)a{i});']
+    if role.kind in ("format", "key"):
+        return varargs.setup(header, fn, i, role.kind)
     if role.kind == "mode":
         return [f"const char *a{i} = pick_mode();"]
+    if role.kind == "unit":
+        return [f'size_t unit = 1 + rnd() % 8; note(" {p.name}=%zu", unit);']
+    if role.kind == "items":
+        return [f'note(" {p.name}=%zu", n{role.of} / unit);']
     if role.kind in files.KINDS:
         return ["ready_file();"]
     if role.kind == "real":
@@ -73,13 +79,13 @@ def _setup(header: Header, i: int, role: Role) -> list[str]:
 
 
 def _argument(fn: Function, i: int, role: Role) -> str:
-    if role.kind in ("int", "real", "offset", "mode"):
+    if role.kind in ("int", "real", "offset", "mode", "key"):
         return f"a{i}"
     if role.kind == "callback":
         return f"(on{i} ? (void *){callbacks.name(fn, i)} : 0)"
     if role.kind == "len":
         return f"n{role.of}"
-    fixed = {"path": '"file"', "file": "open_stream()", "fd": 'open("file", O_RDWR)', "obj": f"h_{role.struct}[side]", "null": "0", "reader": "(void *)cb_read",
+    fixed = {"unit": "unit", "items": f"n{role.of} / unit", "path": '"file"', "file": "open_stream()", "fd": 'open("file", O_RDWR)', "obj": f"h_{role.struct}[side]", "null": "0", "reader": "(void *)cb_read",
              "writer": "(void *)cb_write", "version": "f_version[side]()", "cursor": f"&d{i}[side]",
              "objsize": f"sizeof(TYPE_{role.struct})", "outptr": f"&q{i}[side]", "struct": f"&s{i}[side]",
              "table": f"&s{i}[side]", "value": f"s{i}[side]",
@@ -120,7 +126,7 @@ def _written(header: Header, fn: Function, roles: list[Role], i: int) -> str:
         return f"at_most(*v{counted}[0], n{i})"
     outputs = [r for r in roles if r.kind == "buf" and not r.param.canonical.startswith("const")]
     if fn.ret in ("size_t", "ssize_t") and outputs == [roles[i]]:
-        return f"at_most(ret[0], n{i})"
+        return f"at_most(ret[0]{' * unit' if any(r.kind == 'unit' for r in roles) else ''}, n{i})"
     return f"n{i}"
 
 
@@ -199,7 +205,7 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
     body += [f'if (!found_{r.struct}[0] || !found_{r.struct}[1]) return SAME;' for r in roles if r.kind == "found"]
     body += [f'if (!k{i}[0]) note(" {roles[i].param.name}=NULL");' for i in peers]
     for i, role in sorted(enumerate(roles), key=lambda r: r[1].kind not in BUFFERS):
-        body += _setup(header, i, role)
+        body += _setup(header, fn, i, role)
         if i in buffers:
             body.append(f"static void *b{i}[2];")
         if role.kind == "cursor":
@@ -208,7 +214,7 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
             body.append(f"static unsigned char *p{i}[2];")
         if role.kind == "helper":
             body.append(f"static TYPE_{role.struct} *k{i}[2];")
-    body += ["for (side = 0; side < 2; side++) {", "    enter_folder();"]
+    body += ["for (side = 0; side < 2; side++) {", "    enter_folder();", *(["    place_extra();"] if fn.variadic else [])]
     body += [_place(header, i, roles[i]) for i in buffers]
     borrowed = [(i, *helpers[r.struct]) for i, r in enumerate(roles) if r.kind == "helper"]
     for i, make, _ in borrowed:
@@ -217,7 +223,7 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
                      f"    if (!CALL(f_{make}[side](k{i}[side]))) return INVALID;"]
         else:
             body.append(f"    if (!CALL(k{i}[side] = f_{make}[side]()) || !k{i}[side]) return INVALID;")
-    args = ", ".join(_argument(fn, i, r) for i, r in enumerate(roles))
+    args = ", ".join(_argument(fn, i, r) for i, r in enumerate(roles)) + (f", {varargs.ARGUMENTS}" if fn.variadic else "")
     assign = "" if fn.ret_canonical == "void" else "ret[side] = "
     body += [
         f"    if (!CALL(({assign}f_{fn.name}[side]({args})))) {{",
@@ -236,6 +242,8 @@ def call(header: Header, status: Status, fn: Function, roles: list[Role], helper
     body += _compare_return(header, fn, roles)
     for i in range(len(roles)):
         body += _compare(header, fn, roles, i)
+    if fn.variadic:
+        body.append(f'compare_extra("{fn.name}");')
     body += [f"if (!sig[0]) remember(b{i}[0], {_written(header, fn, roles, i)});" for i in buffers
              if not roles[i].param.canonical.startswith("const")]
     body += [f"for (side = 0; side < 2; side++) CALL(f_{free}[side](k{i}[side]));" for i, _, free in borrowed if free]
